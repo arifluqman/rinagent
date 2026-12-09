@@ -6,8 +6,38 @@ a frontend and a backend repo at the same time.
 > **Using RinAgent?** Read the **[user guide](docs/GUIDE.md)**. It's also in the app under **? Help**.
 > This README is for people changing RinAgent itself.
 
-Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)). You need your own Claude account: RinAgent runs
-Claude Code on your computer with your login, the same as using it in a terminal.
+Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)).
+
+**You need an Anthropic API key** (from the Claude Console, pay as you go) in the `ANTHROPIC_API_KEY` environment
+variable. RinAgent is built on the Claude Agent SDK, and Anthropic doesn't allow apps like this to use a claude.ai
+Free/Pro/Max subscription login, so a subscription on its own won't work here.
+
+## Install
+
+**Desktop app (Windows 10/11, 64-bit).** No Node needed.
+
+1. Install [Git for Windows](https://git-scm.com/download/win), and set your API key once (then sign out and in, or restart):
+   ```powershell
+   setx ANTHROPIC_API_KEY "sk-ant-..."
+   ```
+2. Download `RinAgent-Setup-<version>.exe` from [Releases](https://github.com/arifluqman/rinagent/releases) and run it.
+   The installer isn't code-signed, so Windows may say "Windows protected your PC": click **More info → Run anyway**.
+3. Click **+ New** to set up a workspace: pick your repo folders, give each a short alias (`fe`, `be`), choose the one Claude starts in.
+
+To update, run a newer installer; settings in `%APPDATA%\RinAgent` are kept.
+
+**From source (browser version).** Needs Node 22.22.3+ (or 24.15+), Git and the API key.
+
+```powershell
+git clone https://github.com/arifluqman/rinagent.git
+cd rinagent
+.\start.ps1        # first run installs and builds (a few minutes), then opens http://localhost:4317
+```
+
+If PowerShell won't run the script, allow local scripts once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+To update: `git pull`, then `.\start.ps1` (it reinstalls and rebuilds when something changed).
+
+Then read the **[user guide](docs/GUIDE.md)** (also in the app under **? Help**).
 
 The four themes, and the optional "Claude's voice" and other touches, are a fan tribute to Nightcord at 25:00 from
 *Project SEKAI COLORFUL STAGE!*. RinAgent is a fan-made project, not affiliated with or endorsed by SEGA,
@@ -79,7 +109,7 @@ descriptions and lines are original, and member names are used only to say which
 
 ## Setup and run
 
-Requirements: Node 22.22.3+ (or 24.15+), git, and access to Claude (`ANTHROPIC_API_KEY`).
+Requirements: Node 22.22.3+ (or 24.15+), git, and an Anthropic API key in `ANTHROPIC_API_KEY` (see [Install](#install)).
 
 ```powershell
 cd D:\RinAgent

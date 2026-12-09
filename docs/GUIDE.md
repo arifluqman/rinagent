@@ -29,8 +29,12 @@ You only do this once.
 
 - **Node.js 22.22.3 or newer** (or 24.15 or newer). Check with `node -v` in PowerShell.
 - **Git**. Check with `git --version`.
-- **Access to Claude.** The simplest way is an API key: set the `ANTHROPIC_API_KEY` environment variable
-  (Windows: *Start → "Edit environment variables for your account" → New*). Restart PowerShell afterwards.
+- **An Anthropic API key**, from the Claude Console (pay as you go). Set it as the `ANTHROPIC_API_KEY` environment variable
+  (Windows: *Start → "Edit environment variables for your account" → New*), then restart PowerShell.
+  A claude.ai Pro/Max subscription on its own won't work: Anthropic doesn't allow apps built on the Agent SDK, like RinAgent,
+  to sign in with one.
+
+Using the **desktop app** (the installer from the Releases page)? You only need Git and the API key: Node is built in.
 
 **Install:** nothing extra. The first time you start RinAgent (next section), it installs everything it needs.
 This takes a few minutes once.
