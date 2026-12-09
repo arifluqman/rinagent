@@ -1,0 +1,165 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { createTwoFilesPatch } from "diff";
+import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
+import type { Workspace } from "./config.js";
+
+const run = promisify(execFile);
+const MAX_BYTES = 1_000_000; // don't diff huge or generated files
+
+function readText(file: string): string | null {
+  try {
+    if (!existsSync(file)) return null;
+    if (statSync(file).size > MAX_BYTES) return null;
+    const buf = readFileSync(file);
+    if (buf.includes(0)) return null; // binary
+    return buf.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** "D:\src\web\src\app\x.ts" → "fe:src/app/x.ts" when it lives in a workspace root. */
+export function displayPath(ws: Workspace, abs: string): string {
+  for (const r of ws.roots) {
+    const rel = path.relative(r.path, abs);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return `${r.alias}:${rel.replace(/\\/g, "/")}`;
+  }
+  return abs;
+}
+
+function countLines(patch: string) {
+  let added = 0, removed = 0;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) added++;
+    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+  }
+  return { added, removed };
+}
+
+export interface FileDiffEvent {
+  type: "file_diff";
+  id: string; // tool_use_id this belongs to
+  path: string; // display path, e.g. fe:src/app/x.ts
+  patch: string; // unified diff
+  added: number;
+  removed: number;
+  created: boolean;
+}
+
+const EDIT_TOOLS = "Edit|Write|MultiEdit|NotebookEdit";
+
+/**
+ * SDK hooks that snapshot a file before Claude edits it and diff it afterwards,
+ * so the UI can show the real change with line numbers.
+ */
+export function editDiffHooks(ws: Workspace, send: (e: FileDiffEvent) => void): Partial<Record<"PreToolUse" | "PostToolUse", HookCallbackMatcher[]>> {
+  const before = new Map<string, { file: string; text: string | null }>();
+  const fileOf = (input: unknown): string | undefined => {
+    const i = input as { file_path?: string; notebook_path?: string } | undefined;
+    return i?.file_path ?? i?.notebook_path;
+  };
+  return {
+    PreToolUse: [
+      {
+        matcher: EDIT_TOOLS,
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name === "PreToolUse") {
+              const file = fileOf(input.tool_input);
+              if (file) before.set(input.tool_use_id, { file, text: readText(file) });
+            }
+            return {};
+          },
+        ],
+      },
+    ],
+    PostToolUse: [
+      {
+        matcher: EDIT_TOOLS,
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== "PostToolUse") return {};
+            const snap = before.get(input.tool_use_id);
+            before.delete(input.tool_use_id);
+            if (!snap) return {};
+            const after = readText(snap.file);
+            if (after === null || after === snap.text) return {};
+            const name = displayPath(ws, snap.file);
+            const patch = createTwoFilesPatch(name, name, snap.text ?? "", after, "", "", { context: 3 });
+            send({ type: "file_diff", id: input.tool_use_id, path: name, patch, created: snap.text === null, ...countLines(patch) });
+            return {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
+// ---------- "Changes" view: everything uncommitted in each repo ----------
+
+export interface ChangedFile {
+  path: string; // relative to the repo
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  added: number;
+  removed: number;
+  patch: string;
+}
+
+export interface RootChanges {
+  alias: string;
+  label: string;
+  path: string;
+  error?: string;
+  files: ChangedFile[];
+}
+
+async function git(cwd: string, ...args: string[]) {
+  return (await run("git", args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024 })).stdout;
+}
+
+function parseGitDiff(out: string): ChangedFile[] {
+  const files: ChangedFile[] = [];
+  for (const chunk of out.split(/^(?=diff --git )/m)) {
+    if (!chunk.startsWith("diff --git ")) continue;
+    const header = chunk.slice(0, chunk.indexOf("\n"));
+    const m = / b\/(.+)$/.exec(header);
+    let status: ChangedFile["status"] = "modified";
+    if (/^new file mode/m.test(chunk)) status = "added";
+    else if (/^deleted file mode/m.test(chunk)) status = "deleted";
+    else if (/^rename from/m.test(chunk)) status = "renamed";
+    const binary = /^Binary files /m.test(chunk);
+    files.push({
+      path: m?.[1] ?? header,
+      status,
+      patch: binary ? "(binary file)" : chunk,
+      ...countLines(chunk),
+    });
+  }
+  return files;
+}
+
+export async function workspaceChanges(ws: Workspace): Promise<RootChanges[]> {
+  return Promise.all(
+    ws.roots.map(async (r): Promise<RootChanges> => {
+      const base = { alias: r.alias, label: r.label, path: r.path };
+      try {
+        const hasHead = await git(r.path, "rev-parse", "--verify", "--quiet", "HEAD").then(() => true, () => false);
+        // Staged + unstaged changes against the last commit (or against the index in a brand-new repo).
+        const tracked = await git(r.path, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--no-color", "-M", "--no-ext-diff");
+        const files = parseGitDiff(tracked);
+        const untracked = (await git(r.path, "ls-files", "--others", "--exclude-standard")).split("\n").filter(Boolean);
+        for (const rel of untracked.slice(0, 200)) {
+          const text = readText(path.join(r.path, rel));
+          const patch = text === null ? "(binary or large file)" : createTwoFilesPatch("/dev/null", rel, "", text, "", "", { context: 3 });
+          files.push({ path: rel, status: "untracked", patch, ...countLines(text === null ? "" : patch) });
+        }
+        return { ...base, files };
+      } catch (err: any) {
+        return { ...base, files: [], error: String(err?.stderr || err?.message || err).trim() || "Not a git repo" };
+      }
+    }),
+  );
+}

@@ -1,0 +1,128 @@
+:root {
+  /* Defaults = Kanade theme, so the page never flashes other colours before the theme loads.
+     The chosen theme overrides these on <html> (see app/themes.ts). */
+  --bg: #12131c;
+  --panel: #181a25;
+  --panel-2: #1f2230;
+  --border: #2c3042;
+  --text: #dcdfea;
+  --muted: #8a90a6;
+  --heading: #f1f2f8;
+  --accent: #d07a9c;
+  --accent-ink: #12131c;
+  --green: #86c5a0;
+  --yellow: #e0b47a;
+  --red: #e47f92;
+  --blue: #8fb4e3;
+  --fe: #8fb4e3;
+  --be: #e0b47a;
+  --syn-keyword: #d88aa8;
+  --syn-string: #8fc7b4;
+  --syn-number: #e0b47a;
+  --syn-function: #8fb4e3;
+  --syn-type: #b4a3e3;
+  --syn-comment: #6e7590;
+  --syn-property: #c3cae0;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  /* Text font: Segoe UI on Windows, Inter if installed, else the system UI font. */
+  --sans: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, -apple-system, "Helvetica Neue", Roboto, sans-serif;
+  --ui: var(--sans);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { transition: background-color .2s ease; margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.55 var(--ui); }
+/* "Monospace everywhere" setting */
+:root[data-font="mono"] { --ui: var(--mono); }
+:root[data-font="mono"] body { line-height: 1.5; }
+/* Code-like things are always monospace: code, diffs, file paths, branch names */
+code, pre, kbd, samp { font-family: var(--mono); }
+.mono { font-family: var(--mono) !important; } /* utility class: must beat component input styles */
+.md code { font-size: .88em; }
+.md pre code { font-size: 13px; line-height: 1.5; }
+button {
+  font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+select { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+
+/* Formatted text: Claude's replies and the Help guide */
+.md { line-height: 1.6; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 .6em; }
+.md h1, .md h2, .md h3, .md h4 { margin: 1em 0 .4em; line-height: 1.3; color: var(--heading); }
+.md h1 { font-size: 1.4em; } .md h2 { font-size: 1.2em; } .md h3 { font-size: 1.05em; } .md h4 { font-size: 1em; }
+.md ul, .md ol { margin: 0 0 .6em; padding-left: 1.4em; }
+.md li { margin: .15em 0; }
+.md a { color: var(--blue); }
+.md strong { color: var(--heading); }
+.md code { background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--yellow); }
+.md pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow: auto; margin: 0 0 .8em; }
+.md pre code { background: none; border: none; padding: 0; color: var(--text); }
+.md blockquote { margin: 0 0 .6em; padding: 4px 12px; border-left: 3px solid var(--accent); color: var(--muted); background: var(--panel-2); border-radius: 0 6px 6px 0; }
+.md table { border-collapse: collapse; margin: 0 0 .8em; }
+.md th, .md td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; }
+.md th { background: var(--panel-2); }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+.md kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: .9em; background: var(--panel-2); }
+.live .md > :last-child::after { content: ' ▍'; color: var(--accent); animation: blink 1s infinite; }
+.live .md:empty::after { content: '▍'; color: var(--accent); animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Reduced motion: animations finish instantly instead of being removed, so "animation ended" still fires
+   (Angular waits for it before removing a closing card) and nothing visibly moves. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; transition-delay: 0s !important;
+  }
+}
+
+/* Syntax highlighting (highlight.js classes), coloured by the active theme */
+.hljs-keyword, .hljs-selector-tag, .hljs-tag, .hljs-name, .hljs-meta .hljs-keyword, .hljs-doctag { color: var(--syn-keyword); }
+.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-addition, .hljs-char.escape_ { color: var(--syn-string); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--syn-number); }
+.hljs-title, .hljs-title.function_, .hljs-section, .hljs-selector-id { color: var(--syn-function); }
+.hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-class .hljs-title, .hljs-selector-class, .hljs-meta { color: var(--syn-type); }
+.hljs-comment, .hljs-quote { color: var(--syn-comment); font-style: italic; }
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-template-variable, .hljs-params, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--syn-property); }
+.hljs-subst, .hljs-punctuation, .hljs-operator { color: var(--text); }
+.hljs-deletion { color: var(--red); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: bold; }
+
+/* ---------- Motion ----------
+   Short (150–250 ms), eased out, a few pixels at most. Only where something changes.
+   All of it switches off with Windows' "Show animations" off / prefers-reduced-motion (rule above, and below for view transitions). */
+:root { interpolate-size: allow-keywords; } /* lets cards animate to height: auto */
+
+/* New items in the conversation */
+@keyframes rin-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.enter { animation: rin-enter 200ms cubic-bezier(.2, .7, .3, 1) both; }
+
+/* Expanding / collapsing cards (used with animate.enter / animate.leave) */
+@keyframes rin-open { from { height: 0; opacity: 0; } to { height: auto; opacity: 1; } }
+@keyframes rin-close { from { height: auto; opacity: 1; } to { height: 0; opacity: 0; } }
+.open-anim { overflow: hidden; animation: rin-open 180ms cubic-bezier(.2, .7, .3, 1); }
+.close-anim { overflow: hidden; animation: rin-close 140ms ease-in forwards; }
+
+/* "Claude needs you": one soft glow on the card's border as it appears (runs twice, then stops) */
+@keyframes rin-attention {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--glow, var(--yellow)) 55%, transparent); }
+  100% { box-shadow: 0 0 0 7px transparent; }
+}
+.attention { animation: rin-enter 200ms cubic-bezier(.2, .7, .3, 1) both, rin-attention 900ms ease-out 200ms 2; }
+
+/* Working indicator: the ✻ mark turning slowly */
+@keyframes rin-spin { to { transform: rotate(360deg); } }
+.spin { display: inline-block; animation: rin-spin 2.4s linear infinite; }
+
+/* Theme / font change: quick crossfade (View Transitions) */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 220ms; animation-timing-function: ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

@@ -1,0 +1,147 @@
+import { Injectable, computed, effect, signal } from '@angular/core';
+import { DEFAULT_THEME, THEMES, Theme, ThemeId, themeVars } from './themes';
+import { EDITOR_SETTINGS, EditorId, EditorSetting } from './editor';
+
+const KEY = 'rinagent.theme';
+const FONT_KEY = 'rinagent.font';
+const DIFF_KEY = 'rinagent.diff';
+const PATHS_KEY = 'rinagent.changes.paths';
+const EDITOR_KEY = 'rinagent.editor';
+const REPO_EDITORS_KEY = 'rinagent.editor.repos';
+const COMPACT_KEY = 'rinagent.autocompact';
+const DOCK_KEY = 'rinagent.panels.dock';
+const DOCK_W_KEY = 'rinagent.panels.width';
+const FOCUS_KEY = 'rinagent.focus';
+const VOICE_KEY = 'rinagent.voice';
+
+/** Auto-compact choices, in tokens ('0' = off: only Claude Code's own, near-full auto-compact). */
+export const AUTO_COMPACT_CHOICES = ['100000', '200000', '400000', '0'] as const;
+export type AutoCompact = (typeof AUTO_COMPACT_CHOICES)[number];
+
+/** "sans": regular font for text, monospace only for code. "mono": monospace everywhere, like a terminal. */
+export type FontMode = 'sans' | 'mono';
+export type DiffMode = 'unified' | 'split';
+
+function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const v = localStorage.getItem(key) as T | null;
+    if (v && allowed.includes(v)) return v;
+  } catch { /* ignore */ }
+  return fallback;
+}
+function readJson(key: string): Record<string, EditorId> {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+function readNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    if (Number.isFinite(v) && v >= min && v <= max) return v;
+  } catch { /* ignore */ }
+  return fallback;
+}
+
+function write(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* storage unavailable: setting just isn't remembered */ }
+}
+
+/** Holds the chosen theme, applies its colours to the page and remembers it in this browser. */
+@Injectable({ providedIn: 'root' })
+export class ThemeService {
+  readonly themes = THEMES;
+  readonly id = signal<ThemeId>(this.load());
+  readonly current = computed<Theme>(() => THEMES.find((t) => t.id === this.id())!);
+  readonly font = signal<FontMode>(read(FONT_KEY, ['sans', 'mono'] as const, 'sans'));
+  readonly diffMode = signal<DiffMode>(read(DIFF_KEY, ['unified', 'split'] as const, 'unified'));
+  /** Changes panel: show each file's full path ('full') or just its name ('name'). */
+  readonly changePaths = signal<'name' | 'full'>(read(PATHS_KEY, ['name', 'full'] as const, 'name'));
+  /** Which editor "Open" buttons and line numbers use: one editor, 'ask' (default), or 'off'. */
+  readonly editor = signal<EditorSetting>(read(EDITOR_KEY, EDITOR_SETTINGS, 'ask'));
+  /** With 'ask': editors you chose to always use for a repo (repo folder → editor). */
+  readonly repoEditors = signal<Record<string, EditorId>>(readJson(REPO_EDITORS_KEY));
+  setRepoEditor(repo: string, editor: EditorId | null) {
+    this.repoEditors.update((m) => { const n = { ...m }; if (editor) n[repo] = editor; else delete n[repo]; return n; });
+  }
+
+  /** Compact the conversation automatically once it reaches this many tokens. */
+  readonly autoCompact = signal<AutoCompact>(read(COMPACT_KEY, AUTO_COMPACT_CHOICES, '200000'));
+  readonly autoCompactTokens = computed(() => Number(this.autoCompact()));
+
+  /** Side panels (Changes, History, Help): 'dock' = a column beside the conversation, 'float' = over it. */
+  readonly dock = signal<'float' | 'dock'>(read(DOCK_KEY, ['float', 'dock'] as const, 'float'));
+  /** Width of the docked panel, in pixels (dragging its edge changes it). */
+  readonly dockWidth = signal<number>(readNumber(DOCK_W_KEY, 460, 300, 2000));
+  /** Focus mode: the top bars are hidden so the conversation gets the room. */
+  readonly focus = signal<boolean>(read(FOCUS_KEY, ['on', 'off'] as const, 'off') === 'on');
+
+  /** "Claude's voice": 'theme' = Claude chats in the manner of the theme's member; 'normal' = as usual. */
+  readonly voice = signal<'normal' | 'theme'>(read(VOICE_KEY, ['normal', 'theme'] as const, 'normal'));
+  /** The character Claude speaks as right now (the theme's id), or '' for none. */
+  readonly persona = computed(() => (this.voice() === 'theme' ? this.id() : ''));
+
+
+  constructor() {
+    // Applied in effects too, so the saved choice takes effect at startup and any direct signal change still applies.
+    effect(() => this.applyTheme(this.current()));
+    effect(() => this.applyFont(this.font()));
+    effect(() => write(DIFF_KEY, this.diffMode()));
+    effect(() => write(PATHS_KEY, this.changePaths()));
+    effect(() => write(EDITOR_KEY, this.editor()));
+    effect(() => write(REPO_EDITORS_KEY, JSON.stringify(this.repoEditors())));
+    effect(() => write(COMPACT_KEY, this.autoCompact()));
+    effect(() => write(DOCK_KEY, this.dock()));
+    effect(() => write(DOCK_W_KEY, String(Math.round(this.dockWidth()))));
+    effect(() => write(FOCUS_KEY, this.focus() ? 'on' : 'off'));
+    effect(() => write(VOICE_KEY, this.voice()));
+  }
+
+  /** Switch theme with a short crossfade. */
+  set(id: ThemeId) {
+    if (id === this.id()) return;
+    crossfade(() => {
+      this.id.set(id);
+      this.applyTheme(this.current()); // apply now (inside the transition), not on the next effect run
+    });
+  }
+
+  /** Switch text font with a short crossfade. */
+  setFont(f: FontMode) {
+    if (f === this.font()) return;
+    crossfade(() => {
+      this.font.set(f);
+      this.applyFont(f);
+    });
+  }
+
+  private applyTheme(t: Theme) {
+    const root = document.documentElement;
+    for (const [k, v] of Object.entries(themeVars(t))) root.style.setProperty(k, v);
+    root.dataset['theme'] = t.id;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.colors.panel);
+    write(KEY, t.id);
+  }
+
+  private applyFont(f: FontMode) {
+    document.documentElement.dataset['font'] = f;
+    write(FONT_KEY, f);
+  }
+
+  private load(): ThemeId {
+    try {
+      const saved = localStorage.getItem(KEY) as ThemeId | null;
+      if (saved && THEMES.some((t) => t.id === saved)) return saved;
+    } catch { /* ignore */ }
+    return DEFAULT_THEME;
+  }
+}
+
+/** Runs `change` inside a View Transition (old look fades into the new one), when supported and motion is allowed. */
+function crossfade(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (doc.startViewTransition && !reduce) doc.startViewTransition(change);
+  else change();
+}

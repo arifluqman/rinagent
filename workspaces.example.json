@@ -1,0 +1,15 @@
+{
+  "port": 4317,
+  "workspaces": [
+    {
+      "id": "my-app",
+      "name": "My App (Web + API)",
+      "roots": [
+        { "alias": "fe", "label": "Frontend", "path": "C:\\src\\my-app-web" },
+        { "alias": "be", "label": "Backend", "path": "C:\\src\\my-app-api" }
+      ],
+      "primary": "fe",
+      "permissionMode": "default"
+    }
+  ]
+}

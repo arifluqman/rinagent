@@ -1,0 +1,363 @@
+import http from "node:http";
+import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { WebSocketServer, type WebSocket } from "ws";
+import { CONFIG_PATH, loadConfig, saveConfig, validateWorkspace, type Workspace } from "./config.js";
+import { getBranchInfo, watchRepo } from "./git.js";
+import { FileIndex, expandMentions } from "./fileIndex.js";
+import { AgentSession, SETTABLE_MODES, workspaceSessions, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
+import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import { workspaceChanges } from "./diffs.js";
+import { API_VERSION } from "./version.js";
+import { listFolders } from "./folders.js";
+import { createTask, removeTaskWorktrees } from "./tasks.js";
+import { findEditors, insideRoots, openInEditor } from "./editors.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, "..", "..");
+
+export interface ServerOptions {
+  /** Port to listen on. 0 = any free port. Default: "port" from workspaces.json (4317). */
+  port?: number;
+  /** Default 127.0.0.1 (this computer only): the server can read folders and run Claude. */
+  host?: string;
+  /** workspaces.json location. Default: RINAGENT_CONFIG or the RinAgent folder. */
+  configPath?: string;
+  /** Built Angular app to serve. Default: web/dist/rinagent-web/browser. */
+  webDist?: string;
+  /** User guide for the Help panel. Default: docs/GUIDE.md. */
+  guidePath?: string;
+  /** Claude Code program, when the SDK can't find its own (packaged desktop app). */
+  claudeExecutable?: string;
+}
+
+export interface RunningServer {
+  port: number;
+  url: string;
+  close(): Promise<void>;
+}
+
+/** Starts RinAgent's REST + WebSocket server. Used by `npm start` (index.ts) and by the desktop app. */
+export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
+  const configPath = opts.configPath ?? CONFIG_PATH;
+  const webDist = opts.webDist ?? path.join(repoRoot, "web", "dist", "rinagent-web", "browser");
+  const guidePath = opts.guidePath ?? path.join(repoRoot, "docs", "GUIDE.md");
+  const HOST = opts.host ?? process.env.RINAGENT_HOST ?? "127.0.0.1";
+  const config = loadConfig(configPath);
+  const indexes = new Map(config.workspaces.map((w) => [w.id, new FileIndex(w)]));
+  const getWs = (id: string) => config.workspaces.find((w) => w.id === id);
+  const STARTED = new Date().toISOString();
+
+  async function rootStatus(ws: Workspace) {
+    return Promise.all(
+      ws.roots.map(async (r) => ({ alias: r.alias, label: r.label, path: r.path, color: r.color, primary: r.alias === ws.primary, ...(await getBranchInfo(r.path)) })),
+    );
+  }
+
+  // ---------- REST ----------
+  const app = express();
+  app.use(express.json());
+
+  // Lets the page (and start.ps1) check which RinAgent server it's talking to.
+  app.get("/api/info", (_req, res) => {
+    res.json({ app: "rinagent", version: API_VERSION, pid: process.pid, started: STARTED });
+  });
+
+  app.get("/api/workspaces", (_req, res) => {
+    res.json(config.workspaces.map((w) => ({ id: w.id, name: w.name, roots: w.roots, primary: w.primary, color: w.color, task: w.task, permissionMode: w.permissionMode ?? "default" })));
+  });
+
+  app.get("/api/workspaces/:id", (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(ws);
+  });
+
+  // Create (POST) or update (PUT) a workspace from the UI, then save workspaces.json.
+  function upsert(req: express.Request, res: express.Response) {
+    try {
+      const ws = validateWorkspace({ ...req.body, id: req.params.id ?? undefined });
+      const i = config.workspaces.findIndex((w) => w.id === ws.id);
+      if (req.params.id && i < 0) return void res.status(404).json({ error: "unknown workspace" });
+      if (i >= 0) config.workspaces[i] = ws;
+      else config.workspaces.push(ws);
+      indexes.set(ws.id, new FileIndex(ws));
+      saveConfig(config, configPath);
+      res.json(ws);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  app.post("/api/workspaces", upsert);
+  app.put("/api/workspaces/:id", upsert);
+
+  // New task: a git worktree + branch in every repo of the workspace, saved as its own workspace.
+  app.post("/api/workspaces/:id/tasks", async (req, res) => {
+    const base = getWs(req.params.id);
+    if (!base) return void res.status(404).json({ error: "unknown workspace" });
+    if (base.task) return void res.status(400).json({ error: "Start new tasks from the main workspace, not from another task." });
+    try {
+      const siblings = config.workspaces.filter((w) => w.id === base.id || w.task?.parentId === base.id);
+      const ws = await createTask(base, { name: String(req.body?.name ?? ""), branchPrefix: req.body?.branchPrefix }, siblings);
+      if (getWs(ws.id)) return void res.status(400).json({ error: `A task workspace "${ws.id}" already exists.` });
+      config.workspaces.push(ws);
+      indexes.set(ws.id, new FileIndex(ws));
+      saveConfig(config, configPath);
+      res.json(ws);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ?removeWorktrees=1 also deletes a task's worktree folders (branches are kept). &force=1 ignores uncommitted changes.
+  app.delete("/api/workspaces/:id", async (req, res) => {
+    const i = config.workspaces.findIndex((w) => w.id === req.params.id);
+    if (i < 0) return void res.status(404).json({ error: "unknown workspace" });
+    const ws = config.workspaces[i];
+    if (ws.task && req.query.removeWorktrees === "1") {
+      const problems = await removeTaskWorktrees(ws, getWs(ws.task.parentId), req.query.force === "1");
+      if (problems.length) return void res.status(409).json({ error: problems.join("\n"), dirty: true });
+    }
+    config.workspaces.splice(i, 1);
+    indexes.delete(req.params.id);
+    saveConfig(config, configPath);
+    res.json({ ok: true });
+  });
+
+  // Folder browser for picking project roots.
+  app.get("/api/folders", async (req, res) => {
+    try {
+      res.json(await listFolders(req.query.path ? String(req.query.path) : undefined));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Everything uncommitted in each repo, for the Changes panel.
+  app.get("/api/workspaces/:id/changes", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(await workspaceChanges(ws));
+  });
+
+  // Past conversations, for the History panel.
+  app.get("/api/workspaces/:id/sessions", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(await workspaceSessions(ws));
+  });
+
+  app.get("/api/workspaces/:id/status", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(await rootStatus(ws));
+  });
+
+  // "Open in editor" for Visual Studio and WebStorm (VS Code-style editors open from the page with a link instead).
+  app.get("/api/editors", async (_req, res) => {
+    const found = await findEditors();
+    res.json({ visualstudio: !!found.visualstudio, webstorm: !!found.webstorm });
+  });
+  app.post("/api/workspaces/:id/open", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    const { editor, file, line } = req.body ?? {};
+    if (editor !== "visualstudio" && editor !== "webstorm") return void res.status(400).json({ error: "Unknown editor." });
+    if (typeof file !== "string" || !insideRoots(file, ws.roots.map((r) => r.path)))
+      return void res.status(400).json({ error: "That file isn't inside this workspace's folders." });
+    try {
+      await openInEditor(editor, file, typeof line === "number" ? line : undefined);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // @-mention file list: how many files per folder and when it was last refreshed.
+  app.get("/api/workspaces/:id/files/status", (req, res) => {
+    const index = indexes.get(req.params.id);
+    if (!index) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(index.status());
+  });
+
+  // Refresh the @-mention file list now (e.g. after creating files outside RinAgent).
+  app.post("/api/workspaces/:id/files/refresh", async (req, res) => {
+    const index = indexes.get(req.params.id);
+    if (!index) return void res.status(404).json({ error: "unknown workspace" });
+    await index.refresh();
+    res.json(index.status());
+  });
+
+  app.get("/api/workspaces/:id/files", async (req, res) => {
+    const index = indexes.get(req.params.id);
+    if (!index) return void res.status(404).json({ error: "unknown workspace" });
+    const files = await index.search(String(req.query.q ?? ""), 20);
+    res.json(files.map(({ alias, rel, mention }) => ({ alias, rel, mention })));
+  });
+
+  // The user guide, shown in the app's Help panel.
+  app.get("/api/guide", (_req, res) => {
+    try {
+      res.type("text/markdown").send(readFileSync(guidePath, "utf8"));
+    } catch {
+      res.status(404).send("# Guide not found\n\nExpected `docs/GUIDE.md` in the RinAgent folder.");
+    }
+  });
+
+  // Serve the built Angular app in "production" mode (npm run build in /web first).
+  if (existsSync(webDist)) {
+    app.use(express.static(webDist));
+    app.get(/^(?!\/api|\/ws).*/, (_req, res) => res.sendFile(path.join(webDist, "index.html")));
+  }
+
+  // ---------- WebSocket: one agent session per connection ----------
+  type ClientMsg =
+    | { type: "open"; workspaceId: string; autoCompactAt?: number; persona?: string }
+    | { type: "prompt"; text: string; images?: unknown; persona?: string }
+    | { type: "permission"; id: string; allow: boolean; always?: number }
+    | { type: "interrupt" }
+    | { type: "new" }
+    | { type: "resume"; sessionId: string }
+    | { type: "mode"; mode: PermissionMode }
+    | { type: "undo"; turn: string; redo?: boolean }
+    | { type: "compact" }
+    | { type: "autocompact"; tokens: number }
+    | { type: "persona"; persona?: string }
+    | ({ type: "answer"; id: string } & QuestionReply);
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: "/ws" });
+
+  wss.on("connection", (sock: WebSocket) => {
+    let ws: Workspace | undefined;
+    let session: AgentSession | undefined;
+    let stopWatchers: Array<() => void> = [];
+
+    const send = (e: AgentEvent | { type: "status"; roots: unknown }) => {
+      if (sock.readyState === sock.OPEN) sock.send(JSON.stringify(e));
+    };
+    const pushStatus = async () => ws && send({ type: "status", roots: await rootStatus(ws) });
+
+    const close = () => {
+      stopWatchers.forEach((s) => s());
+      stopWatchers = [];
+      session?.close(); // ends the open Claude Code session (the conversation can still be resumed from History)
+    };
+
+    sock.on("message", async (raw) => {
+      let msg: ClientMsg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      switch (msg.type) {
+        case "open": {
+          close();
+          ws = getWs(msg.workspaceId);
+          if (!ws) return send({ type: "error", message: `Unknown workspace ${msg.workspaceId}` });
+          session = new AgentSession(ws, send, opts.claudeExecutable);
+          session.announceMode();
+          if (typeof msg.autoCompactAt === "number") session.setAutoCompact(msg.autoCompactAt);
+          session.setPersona(msg.persona);
+          stopWatchers = await Promise.all(ws.roots.map((r) => watchRepo(r.path, pushStatus)));
+          await pushStatus();
+          break;
+        }
+        case "prompt": {
+          if (!ws || !session) return send({ type: "error", message: "Open a workspace first" });
+          const images = checkImages(msg.images);
+          if (typeof images === "string") return send({ type: "error", message: images });
+          const raw = typeof msg.text === "string" ? msg.text : "";
+          if (!raw.trim() && !images.length) break;
+          if ("persona" in msg) session.setPersona(msg.persona);
+          const { text } = await expandMentions(raw, indexes.get(ws.id)!);
+          send({ type: "user", text: raw, ...(images.length ? { images } : {}) });
+          await session.prompt(text, images);
+          await pushStatus();
+          // Claude may have created or deleted files: refresh the @ list in the background.
+          void indexes.get(ws.id)?.refresh();
+          break;
+        }
+        case "permission":
+          session?.answerPermission(msg.id, msg.allow, typeof msg.always === "number" ? msg.always : undefined);
+          break;
+        case "answer":
+          session?.answerQuestion(msg.id, { answers: msg.answers ?? null, notes: msg.notes });
+          break;
+        case "interrupt":
+          await session?.interrupt();
+          break;
+        case "new":
+          session?.reset();
+          break;
+        case "mode":
+          if (SETTABLE_MODES.includes(msg.mode)) await session?.setMode(msg.mode);
+          break;
+        case "resume":
+          await session?.resume(msg.sessionId);
+          break;
+        case "compact":
+          await session?.compact("manual");
+          break;
+        case "persona":
+          session?.setPersona(msg.persona);
+          break;
+        case "autocompact":
+          session?.setAutoCompact(Number(msg.tokens));
+          break;
+        case "undo":
+          if (typeof msg.turn !== "string") break;
+          await session?.undoTurn(msg.turn, msg.redo === true);
+          await pushStatus();
+          if (ws) void indexes.get(ws.id)?.refresh();
+          break;
+      }
+    });
+
+    sock.on("close", close);
+  });
+
+  const port = opts.port ?? config.port ?? 4317;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, HOST, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const actual = (server.address() as AddressInfo).port;
+  return {
+    port: actual,
+    url: `http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${actual}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const c of wss.clients) c.terminate();
+        wss.close();
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      }),
+  };
+}
+
+export { API_VERSION };
+
+/** Images sent with a message: at most 8, each a supported type and at most 5 MB (Claude's limit). Error text if not. */
+const MAX_IMAGE_B64 = Math.ceil((5 * 1024 * 1024 * 4) / 3);
+function checkImages(v: unknown): PromptImage[] | string {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return "Images must be a list.";
+  if (v.length > 8) return "You can send up to 8 images with one message.";
+  const out: PromptImage[] = [];
+  for (const i of v) {
+    const mediaType = (i as PromptImage)?.mediaType, data = (i as PromptImage)?.data;
+    if (!(IMAGE_TYPES as readonly string[]).includes(mediaType) || typeof data !== "string" || !/^[A-Za-z0-9+/]+=*$/.test(data))
+      return "One of the images isn't a PNG, JPEG, GIF or WebP picture.";
+    if (data.length > MAX_IMAGE_B64) return "One of the images is over 5 MB, which is Claude's limit. Try a smaller screenshot.";
+    out.push({ mediaType, data });
+  }
+  return out;
+}

@@ -1,0 +1,16 @@
+# Dependencies and build output
+node_modules/
+dist/
+.angular/
+*.log
+
+# Desktop app: generated while building (desktop/app) and the installers (desktop/release, publish these as GitHub Releases)
+desktop/app/
+desktop/release/
+
+# Your own setup: workspace folders on your computer (see workspaces.example.json)
+workspaces.json
+
+# Secrets, just in case
+.env
+.env.*

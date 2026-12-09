@@ -1,0 +1,160 @@
+import { Component, ElementRef, computed, inject, signal } from '@angular/core';
+import { ThemeService } from './theme.service';
+import { Theme } from './themes';
+import { EDITORS, editorName } from './editor';
+import { AgentService } from './agent.service';
+
+/** Header button + menu for choosing one of the four Nightcord themes. Each option previews code in its own colours. */
+@Component({
+  selector: 'app-theme-picker',
+  standalone: true,
+  template: `
+    <button class="trigger" (click)="open.set(!open())" [attr.aria-expanded]="open()" title="Theme and appearance">
+      <span class="emoji">{{ theme.current().emoji }}</span>{{ theme.current().name }}
+    </button>
+    @if (open()) {
+      <div class="menu">
+        <div class="settings">
+          <div class="setting">
+            <span>Text font</span>
+            <div class="seg" role="radiogroup" aria-label="Text font">
+              <button role="radio" [attr.aria-checked]="theme.font() === 'sans'" [class.on]="theme.font() === 'sans'" (click)="theme.setFont('sans')">Regular</button>
+              <button role="radio" class="mono" [attr.aria-checked]="theme.font() === 'mono'" [class.on]="theme.font() === 'mono'" (click)="theme.setFont('mono')">Monospace</button>
+            </div>
+          </div>
+          <div class="setting">
+            <span>Claude's voice</span>
+            <div class="seg" role="radiogroup" aria-label="Claude's voice">
+              <button role="radio" [attr.aria-checked]="theme.voice() === 'normal'" [class.on]="theme.voice() === 'normal'" (click)="theme.voice.set('normal')"
+                title="Claude talks as usual">Normal</button>
+              <button role="radio" [attr.aria-checked]="theme.voice() === 'theme'" [class.on]="theme.voice() === 'theme'" (click)="theme.voice.set('theme')"
+                title="Just for fun: Claude chats in the manner of your theme's member. Code, files and warnings stay normal. Starts with your next message.">
+                Like {{ theme.current().name }} {{ theme.current().emoji }}</button>
+            </div>
+          </div>
+          <div class="setting">
+            <span>Open files in</span>
+            <select class="ed" aria-label="Editor that Open buttons use" [value]="theme.editor()"
+              (change)="theme.editor.set($any($event.target).value)"
+              title="Open buttons and diff line numbers open the file in this editor. Ask each time shows a choice (and can remember it per repo).">
+              <option value="ask" [selected]="theme.editor() === 'ask'">Ask each time</option>
+              @for (ed of editors; track ed.id) { <option [value]="ed.id" [selected]="ed.id === theme.editor()">{{ ed.name }}</option> }
+              <option value="off" [selected]="theme.editor() === 'off'">Off</option>
+            </select>
+          </div>
+          @if (theme.editor() === 'ask' && repoChoices().length) {
+            <div class="setting sub">
+              <span class="muted">{{ repoChoices().join(', ') }}</span>
+              <button class="forget" (click)="theme.repoEditors.set({})" title="Ask again for every repo">Forget</button>
+            </div>
+          }
+          <div class="setting">
+            <span>Auto-compact</span>
+            <select class="ed" aria-label="When to compact the conversation automatically" [value]="theme.autoCompact()"
+              (change)="theme.autoCompact.set($any($event.target).value)"
+              title="Long conversations make every message cost more. After a reply that takes it past this size, RinAgent has Claude summarise it and continue from the summary.">
+              @for (c of compactChoices; track c.v) { <option [value]="c.v" [selected]="c.v === theme.autoCompact()">{{ c.label }}</option> }
+            </select>
+          </div>
+          <div class="setting">
+            <span>Diffs</span>
+            <div class="seg" role="radiogroup" aria-label="Diff layout">
+              <button role="radio" [attr.aria-checked]="theme.diffMode() === 'unified'" [class.on]="theme.diffMode() === 'unified'" (click)="theme.diffMode.set('unified')">One column</button>
+              <button role="radio" [attr.aria-checked]="theme.diffMode() === 'split'" [class.on]="theme.diffMode() === 'split'" (click)="theme.diffMode.set('split')">Side by side</button>
+            </div>
+          </div>
+        </div>
+        <div role="listbox" aria-label="Theme" class="list">
+        @for (t of theme.themes; track t.id) {
+          <button role="option" class="opt" [attr.aria-selected]="t.id === theme.id()" [class.on]="t.id === theme.id()"
+            [style.--c-accent]="t.colors.accent" (click)="choose(t)">
+            <div class="row">
+              <span class="big">{{ t.emoji }}</span>
+              <span class="name">{{ t.name }}</span>
+              <span class="dot" [style.background]="t.imageColor" [title]="'Image colour ' + t.imageColor"></span>
+              @if (t.id === theme.id()) { <span class="check">✓</span> }
+            </div>
+            <div class="tag">{{ t.tagline }}</div>
+            <div class="voice" [class.live]="t.id === theme.id() && theme.voice() === 'theme'"
+              [title]="theme.voice() === 'theme' ? 'Claude talks like this now' : 'Turn on Claude\u2019s voice above to have Claude talk like this'">
+              <span class="vlabel">🗨 Voice</span> {{ t.voice.traits }}
+              <span class="vsample">“{{ t.voice.sample }}”</span>
+            </div>
+            <!-- a tiny code sample drawn in this theme's own colours -->
+            <pre class="sample" [style.background]="t.colors.bg" [style.color]="t.colors.text" [style.border-color]="t.colors.border"><span [style.color]="t.colors.syntax.comment" class="i">// 25:00, Nightcord</span>
+<span [style.color]="t.colors.syntax.keyword">const</span> song<span>: </span><span [style.color]="t.colors.syntax.type">Song</span> = <span [style.color]="t.colors.syntax.function">compose</span>(<span [style.color]="t.colors.syntax.string">"Untitled"</span>, <span [style.color]="t.colors.syntax.number">25</span>);
+<span [style.color]="t.colors.green">+ added</span>  <span [style.color]="t.colors.red">− removed</span></pre>
+          </button>
+        }
+        </div>
+      </div>
+    }
+  `,
+  styles: [`
+    :host { position: relative; }
+    .trigger { display: inline-flex; gap: 6px; align-items: center; }
+    .emoji { font-size: 15px; line-height: 1; }
+    .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 380px; padding: 6px; display: flex; flex-direction: column; gap: 6px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px #000a; }
+    .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
+    .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+    .ed { font-size: 12.5px; padding: 3px 6px; }
+    .setting.sub { font-size: 12px; margin-top: -4px; }
+    .setting.sub .muted { flex: 1; white-space: normal; }
+    .forget { font-size: 11.5px; padding: 1px 8px; }
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+    .seg button { border: none; border-radius: 0; padding: 3px 10px; font-size: 12.5px; background: transparent; color: var(--muted); }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--heading); }
+    .list { display: flex; flex-direction: column; gap: 6px; max-height: min(70vh, 640px); overflow: auto; }
+    .opt { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 8px 10px; border-radius: 8px; background: transparent; border: 1px solid transparent; }
+    .opt:hover { border-color: var(--border); background: var(--panel-2); }
+    .opt.on { border-color: var(--c-accent); }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .big { font-size: 18px; line-height: 1; }
+    .name { color: var(--heading); font-weight: 600; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; margin-left: 2px; }
+    .check { margin-left: auto; color: var(--c-accent); }
+    .tag { color: var(--muted); font-size: 12px; white-space: normal; }
+    .voice { margin-top: 6px; font-size: 12px; color: var(--muted); white-space: normal; line-height: 1.45; }
+    .voice .vlabel { color: var(--text); font-weight: 600; margin-right: 2px; }
+    .voice .vsample { display: block; margin-top: 2px; font-style: italic; color: var(--c-accent, var(--accent)); opacity: .9; }
+    .voice.live .vlabel::after { content: ' · on'; color: var(--c-accent, var(--accent)); }
+    .sample { margin: 0; padding: 6px 8px; border: 1px solid; border-radius: 6px; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: hidden; }
+    .i { font-style: italic; }
+  `],
+  host: {
+    '(document:click)': 'outside($event)',
+    '(document:keydown.escape)': 'open.set(false)',
+  },
+})
+export class ThemePickerComponent {
+  editors = EDITORS;
+  /** "Frontend → WebStorm" for each repo with a remembered editor (only repos in the open workspace are named). */
+  repoChoices = computed(() => {
+    const roots = this.agent.roots();
+    return Object.entries(this.theme.repoEditors()).map(([path, ed]) => {
+      const r = roots.find((x) => x.path === path);
+      return `${r ? r.label || r.alias : path.split(/[\\/]/).pop()} → ${editorName(ed)}`;
+    });
+  });
+  compactChoices = [
+    { v: '100000', label: 'At 100k tokens' },
+    { v: '200000', label: 'At 200k tokens' },
+    { v: '400000', label: 'At 400k tokens' },
+    { v: '0', label: "Off (Claude Code's own, near full)" },
+  ];
+  theme = inject(ThemeService);
+  agent = inject(AgentService);
+  private el = inject(ElementRef<HTMLElement>);
+  open = signal(false);
+
+  choose(t: Theme) {
+    this.theme.set(t.id);
+    this.open.set(false);
+  }
+
+  outside(ev: MouseEvent) {
+    if (this.open() && !this.el.nativeElement.contains(ev.target as Node)) this.open.set(false);
+  }
+}

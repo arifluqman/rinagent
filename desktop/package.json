@@ -1,0 +1,89 @@
+{
+  "name": "rinagent-desktop",
+  "productName": "RinAgent",
+  "version": "1.0.0",
+  "description": "RinAgent desktop app: Claude working across your frontend and backend repos.",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "prepare-app": "node scripts/prepare.mjs",
+    "compile": "tsc -p tsconfig.json",
+    "start": "npm run prepare-app && npm run compile && electron .",
+    "dist": "npm run prepare-app && npm run compile && electron-builder --win nsis",
+    "dist:dir": "npm run prepare-app && npm run compile && electron-builder --dir"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
+    "diff": "^9.0.0",
+    "express": "^4.21.2",
+    "fuse.js": "^7.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "~5.7.2"
+  },
+  "build": {
+    "appId": "com.rinagent.desktop",
+    "productName": "RinAgent",
+    "copyright": "Copyright © 2026 @heyakariin",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "preload.cjs",
+      "app/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/@anthropic-ai/**"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-${arch}-${target}.${ext}",
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-linux*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**"
+      ],
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "RinAgent",
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "differentialPackage": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.png",
+      "category": "Development",
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-win32*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**"
+      ]
+    }
+  },
+  "overrides": {
+    "tar": "^8.0.5",
+    "app-builder-lib": {
+      "minimatch": "^11.0.10"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.10"
+    }
+  },
+  "author": "@heyakariin"
+}

@@ -1,0 +1,501 @@
+# RinAgent user guide
+
+RinAgent lets you ask Claude to make changes across your **frontend and backend at the same time**, from one screen in your browser.
+You type what you want, Claude reads and edits the code, and you approve each change and review it before committing.
+
+**Contents**
+
+1. [First-time setup](#1-first-time-setup)
+2. [Starting RinAgent each day](#2-starting-rinagent-each-day)
+3. [Set up a workspace (pick your folders)](#3-set-up-a-workspace-pick-your-folders)
+4. [Ask Claude to do something](#4-ask-claude-to-do-something)
+5. [Point Claude at a file with @](#5-point-claude-at-a-file-with-)
+6. [Approve changes, answer questions](#6-approve-changes-answer-questions)
+7. [Review what changed](#7-review-what-changed)
+8. [Work on a task in its own branch](#8-work-on-a-task-in-its-own-branch)
+9. [Continue an earlier conversation](#9-continue-an-earlier-conversation)
+10. [Reading the screen](#10-reading-the-screen)
+11. [Change the theme and appearance](#11-change-the-theme-and-appearance)
+12. [Keyboard shortcuts](#12-keyboard-shortcuts)
+13. [Troubleshooting](#13-troubleshooting)
+
+---
+
+## 1. First-time setup
+
+You only do this once.
+
+**You need:**
+
+- **Node.js 22.22.3 or newer** (or 24.15 or newer). Check with `node -v` in PowerShell.
+- **Git**. Check with `git --version`.
+- **Access to Claude.** The simplest way is an API key: set the `ANTHROPIC_API_KEY` environment variable
+  (Windows: *Start → "Edit environment variables for your account" → New*). Restart PowerShell afterwards.
+
+**Install:** nothing extra. The first time you start RinAgent (next section), it installs everything it needs.
+This takes a few minutes once.
+
+---
+
+## 2. Starting RinAgent each day
+
+**Desktop app:** if RinAgent is installed as an app, open **RinAgent** from the Start menu or desktop shortcut. That's all;
+skip the rest of this section. (To install it, see [Install the desktop app](#install-the-desktop-app) below.)
+
+**From the folder:**
+
+```powershell
+cd D:\RinAgent
+.\start.ps1
+```
+
+Your browser opens at **http://localhost:4317**. Keep the PowerShell window open while you work; closing it stops RinAgent.
+
+`start.ps1` checks for updates every time. If RinAgent's own code or packages changed, it installs and rebuilds
+before starting, so you always get the latest version. You'll see *Installing packages…* or *Building the UI…* when that happens.
+
+> **"running scripts is disabled on this system"?** Run this once, then try again:
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+
+### Install the desktop app
+
+The desktop app is RinAgent in its own window, with a few extras:
+
+- **Browse…** opens the normal Windows folder dialog.
+- When you're working in another window, a **Windows notification** tells you when Claude finishes or needs you.
+- The **taskbar icon** shows a coloured dot for what Claude is doing, a moving progress bar while it works, and flashes when it needs you.
+- It remembers its size and position, and opening it again just brings the existing window forward.
+
+To build and install it (once, or after RinAgent is updated):
+
+```powershell
+cd D:\RinAgent\desktop
+npm install
+npm run dist
+```
+
+Then run `D:\RinAgent\desktop\release\RinAgent-Setup-1.0.0.exe`. Windows may say it's from an **unknown publisher**,
+because the app isn't signed. Click **More info → Run anyway**.
+
+The first time it opens, it asks whether to **bring in your existing workspaces**. Choose `D:\RinAgent\workspaces.json` to keep
+the folders you already set up. The app keeps its own copy in `%APPDATA%\RinAgent\`; to open that folder, press **Alt** and choose **Help → Open settings folder**.
+
+> The desktop app and `start.ps1` can run at the same time. They're separate, each with its own list of workspaces.
+
+---
+
+## 3. Set up a workspace (pick your folders)
+
+A **workspace** is a set of folders Claude is allowed to work in, usually your frontend repo and your backend repo.
+
+1. Click **+ New** at the top.
+2. Type a **Name**, e.g. `Billing Portal`.
+3. For each folder, click **Browse…**, find the folder, and click **Use this folder**.
+   Folders marked **⎇ git repo** are code repositories. That's usually what you want.
+4. Check the other columns:
+
+   | Column | What it means |
+   |---|---|
+   | **Starts in** | The folder Claude "stands in". Pick your main one. It can still read and edit the others. |
+   | **Label** | The name shown on screen, e.g. *Frontend*. |
+   | **Alias (@)** | A short nickname used when you mention files, e.g. `fe` or `be`. |
+   | **Chip colour** | The colour of this folder's label in the top bar and the @ list. **Auto** picks one for you. |
+
+5. Pick a **Colour** (optional). It's shown as a stripe across the top of the screen and around the message box,
+   so you can see at a glance which workspace you're in.
+6. Choose **Approvals**:
+   - **Ask before edits and commands**: safest. You approve every change. *Start here.*
+   - **Auto-approve file edits, ask for commands**: faster. Claude edits files freely but still asks before running anything.
+   - **Plan only**: Claude reads and explains but changes nothing. Good for "how would you do this?" questions.
+   - **Auto**: Claude decides whether each action is safe and only asks you when it's unsure. You can also switch this
+     on and off at any time with the **Auto** switch next to the message box (see [section 6](#6-approve-changes-answer-questions)).
+7. Click **Save**.
+
+Need another folder, e.g. a shared library? Click **+ Add folder**. To change a workspace later, pick it in the dropdown and click **Edit**.
+
+---
+
+## 4. Ask Claude to do something
+
+Type in the box at the bottom and press **Enter**. (**Shift + Enter** adds a new line.)
+
+Write it like you'd brief a colleague: what you want, where, and anything to watch out for.
+
+> ✅ *Add a "Status" column to the member list grid. The API should return it from the Member table. Show it as a coloured badge.*
+>
+> ❌ *add status*
+
+While Claude works you'll see:
+
+- **⏺ text**: Claude explaining what it's doing. It appears as it's written.
+- **Grey cards** like `✓ Read fe:src/app/...`: things Claude did. Click a card to see details.
+- **✻ Working…**: still busy, with how long it's been going. The word changes every few seconds (*Pondering…*, *Tinkering…*), and with **Claude's voice** on it's in that member's manner (Ena: *Ugh, fine, working on it…*). Press **Esc** or click **Stop** to interrupt.
+- **Done · 12.3s**: finished. Type your next message to carry on. Claude remembers the conversation.
+
+Once Claude has finished a batch of steps, they **fold into one line**, such as
+**▸ Edited 3 files, ran 2 commands, read 4 files +24 −3**, so the conversation stays easy to scroll. A failed step shows
+**· 1 failed** in red. Click the line to see every step again. Steps still running, and anything waiting for you, are never folded.
+
+### Show Claude a screenshot
+
+To show Claude a bug on screen, **paste a screenshot with Ctrl + V** into the message box (for example after
+**Win + Shift + S**). You can also **drop picture files** onto the box, or click the **🖼** button to pick them. They appear as
+thumbnails above the box: click **✕** to remove one. Then type your message as usual, or send the picture on its own.
+
+- PNG, JPEG, GIF and WebP work, up to 8 per message.
+- Large screenshots are scaled down before sending (Claude doesn't see more detail than that anyway), which keeps them quick and cheaper.
+- In the conversation, click a picture to see it full size.
+
+---
+
+## 5. Point Claude at a file with @
+
+Type **@** then part of a file name. A list pops up with matching files from **all** your workspace's folders:
+
+```
+@member
+  fe  src/app/members/member-list.component.ts
+  be  Controllers/MemberController.cs
+```
+
+Use **↑ ↓** to choose and **Enter** or **Tab** to insert. The colour and prefix (`fe` / `be`) tell you which repo it's from.
+
+Mentioning a file makes sure Claude reads it first. It's the quickest way to say "this one, not that one".
+
+**Can't find a file?** The list of files you can mention updates by itself when you open a workspace, after each
+Claude run, and in the background about once a minute. If you've just created a file outside RinAgent (in your
+editor, say), click **↻ Refresh** at the bottom of the @ list, or the **@ … files** button on the right of the second row.
+Hover over that button to see how many files each folder has and when the list was last updated.
+
+Only files in **git repos** can be listed (new files count too, as long as `.gitignore` doesn't exclude them). If a folder
+isn't a git repo, you'll see **⚠** next to the file count.
+
+---
+
+## 6. Approve changes, answer questions
+
+With **Ask before edits and commands**, Claude stops and shows a yellow card before it changes a file or runs a command:
+
+- For edits, you see the old text in **red** and the new text in **green**.
+- For commands, you see the exact command, e.g. `npm test`.
+
+Click **Allow** to let it go ahead, or **Deny** to refuse. If you deny, Claude is told and will usually suggest another way.
+You can then type a message to explain what you'd prefer.
+
+**Don't want to be asked again?** Most cards also have an **always allow** button, which says what it covers and for how long:
+
+| Button | What happens |
+|---|---|
+| **Allow all file edits** *in this conversation* | Claude edits files without asking until you start a new session. The text under the **Auto** switch changes to *Accept edits*. |
+| **Always allow `npm test …` commands** *in this project, on this computer* | Saved to the project's `.claude/settings.local.json`, so Claude won't ask again for that kind of command in this project, not even in later conversations. |
+| **Always allow `rm -rf dist`** *in this conversation* | Only that exact command, only until you start a new session. |
+
+The choices come from Claude Code itself, so they match what it would offer in the terminal. To undo a rule saved to the project,
+remove it from `.claude/settings.local.json` in that repo.
+
+**From the keyboard:** press **A** to allow, **Shift + A** for the first *always allow* button, or **D** to deny
+(on a plan: **A** approves, **D** keeps planning). The keys are shown on the buttons. They don't work while a panel
+such as *Changes* is open, so a key pressed there can't answer a card by accident.
+
+**Auto mode.** The **Auto** switch next to the message box lets Claude decide on its own whether each action is safe,
+and only ask you when it's unsure. You can flip it **while Claude is working**: switch it on after the first few approvals
+when you're happy with the direction, or off again when it reaches something you want to check yourself. Switching it off
+returns to the workspace's own **Approvals** setting. The text under the switch shows the mode that's actually in effect.
+
+Auto mode isn't available on every account or model. If it isn't, the switch stays off and a note explains why.
+
+**When Claude asks you a question.** Sometimes Claude needs a decision before it continues, like *"Which grid should get
+the Status column?"*. You'll see an orange **❓ Claude has a question** card:
+
+- Click an option. Questions marked *choose any* let you pick more than one.
+- None fit? Pick **Other** and type your own answer.
+- Want to add context? Type it in **Add a note for Claude**.
+- Click **Send answer**. If you'd rather not answer, click **Skip** and Claude will continue with its best judgement.
+
+**When Claude shows you a plan.** In a workspace set to **Plan only**, Claude explores first and then shows
+**Claude's plan is ready** with the plan written out. Click **Approve plan** to let it start making changes,
+or **Keep planning** and then type what you'd like changed. (If Claude saved the plan to a file instead of sending it,
+RinAgent shows that file's contents and its location under the plan.)
+
+---
+
+## 7. Review what changed
+
+**After each edit**, the edit's card shows the change with line numbers: red lines removed, green lines added, and `+3 −1` totals.
+Code is coloured for its language (C#, TypeScript, HTML, CSS/SCSS, SQL, JSON, PowerShell and more), in diffs and in Claude's replies.
+Click the card header to fold it away.
+
+**For the full picture**, click **Changes** at the top (the number shows how many files are changed). You get every
+uncommitted change in every folder, file by file. Click a file to open its diff, and **↻ Refresh** to update.
+
+Files are listed by name only. Hover over one to see its full path, or click **Full paths** to show the folders
+for every file (click **File names** to go back; RinAgent remembers your choice). If two changed files share a name,
+such as two `index.ts`, the folder each one is in appears beside it.
+
+Prefer before-and-after next to each other? Click **◫ Side by side** in the Changes panel (or set **Diffs** in the theme menu,
+see [section 11](#11-change-the-theme-and-appearance)). Removed lines then show on the left and their replacements on the right.
+
+**One screen?** Click **⇥ Dock** in the panel's title bar. *Changes* (and *History* and *Help*) then open as a column beside
+the conversation instead of covering it, so you can read Claude's reply and the diff together. Drag the panel's left edge to
+make it wider or narrower (double-click the edge to reset). Click **⇤ Float** to go back. RinAgent remembers both.
+
+### Open a file in your editor
+
+Every edit card, and every file in *Changes*, has an **Open** button that opens the file at the first change. You can
+also **click a line number** in any diff to jump to that exact line.
+
+RinAgent asks which editor to use: **VS Code, Visual Studio, WebStorm, Cursor, Windsurf** or **VS Code Insiders**. Tick
+**Always use this for Frontend** (or whichever repo) and it won't ask again for that repo, so the frontend can open in
+WebStorm and the backend in Visual Studio. To always use one editor everywhere, or to hide the buttons (**Off**), change
+**Open files in** in the theme menu ([section 11](#11-change-the-theme-and-appearance)); remembered per-repo choices are
+listed there too, with **Forget** to be asked again.
+
+- **VS Code, Cursor, Windsurf**: the first time, your browser asks whether to open the link. Tick *Always allow* there and
+  it won't ask again. The desktop app opens them straight away.
+- **WebStorm** opens at the line, in the window you have open.
+- **Visual Studio** opens the file at the line in the Visual Studio window whose solution contains it, and brings that window
+  to the front, so with two solutions open in two windows each file lands in the right one. If no open
+  solution contains the file, it opens in a running Visual Studio (or starts one) at the top of the file. It never opens
+  a solution a second time.
+- Visual Studio and WebStorm are found automatically. If one shows **not found** because it's installed somewhere unusual,
+  set the environment variable `RINAGENT_VISUALSTUDIO` (path to `devenv.exe`) or `RINAGENT_WEBSTORM` (path to
+  `webstorm64.exe`) before running `start.ps1`.
+
+### Undo what Claude just did
+
+After each turn that changed files, a row lists them, e.g. **Changed 3 files** `~ app.component.ts` `+ members.service.ts`
+`− old.ts` (`~` changed, `+` new, `−` deleted). Click a name to open it.
+
+Click **↶ Undo this turn** to put those files back exactly as they were before the turn: edits are reversed, new files
+are removed and deleted files come back. It only touches files that turn changed. If you (or a later turn) changed one of
+them again afterwards, that file is **left alone** and listed, so your own work is never overwritten. Changed your mind?
+Click **↷ Redo**. With your next message, Claude is told which files were put back, so it reads them again before editing.
+
+It works in any folder that's a git repository, and doesn't stage, commit or stash anything. It also works after you
+**Stop** Claude halfway, which makes it handy for trying Auto mode. Undo is available until RinAgent is restarted.
+
+> RinAgent **never commits for you** unless you ask Claude to. Review in *Changes*, then commit the way you normally do
+> (VS Code, Visual Studio, `git commit`…), or ask Claude: *"commit this with a short message"*.
+
+---
+
+## 8. Work on a task in its own branch
+
+Use this when you start a piece of work like a ticket or a bug fix. Each task gets its **own branch and its own copy of the
+folders**, so you can switch between tasks, or run two at once, without them getting mixed up.
+
+**Start a task**
+
+1. Pick your main workspace in the dropdown.
+2. Click **+ Task**, type a name (e.g. `claims status column`) and choose a prefix (`feature/`, `bugfix/`, `hotfix/`).
+3. Check the preview. It shows the branch name and where the folders will be created. Click **Create task**.
+
+The task appears in the dropdown under its workspace with a **⎇**, and the top bar shows the new branch. Each task gets
+its own colour automatically, different from its workspace and the other tasks, so the stripe and the **Typing into …** tag
+make it obvious which task you're about to message. You can change the colour in the task's **Edit**.
+
+**Good to know**
+
+- Your normal folders are **not touched**. Unsaved or uncommitted work there stays there.
+- A task folder starts **without installed packages** (`node_modules`, `bin/obj`). Claude knows this and will
+  run `npm install` or `dotnet restore` when it needs to build. You can also ask it to.
+
+**Finish a task**
+
+1. Commit your work on the task branch, then merge it or open a pull request as usual.
+2. Select the task, click **Edit**, then **Finish task**.
+
+The task's folders are removed. **The branch and its commits are kept.** If something is still uncommitted, RinAgent
+warns you first. Commit it, or choose **Remove anyway** to throw it away.
+
+---
+
+## 9. Continue an earlier conversation
+
+Click **History** to see past conversations in the current workspace (or task), newest first. Click one to reopen it.
+The earlier messages appear, and your next message carries on from where it left off.
+
+Click **New session** to start fresh. Claude forgets the conversation, but not your code or your settings.
+
+---
+
+## 10. Reading the screen
+
+**Top row:** workspace dropdown · **Edit** · **+ New** · **+ Task** · **Changes** · **History** · **New session** · **? Help**
+
+**Coloured stripe** (very top, if the workspace has a colour) and the **Typing into …** tag above the message box: which
+workspace or task your next message goes to.
+
+**Second row:** one chip per folder:
+
+| You see | It means |
+|---|---|
+| **Frontend** ⎇ `develop` | The folder's current git branch |
+| **●3** | 3 files changed and not yet committed |
+| `cwd` | The folder Claude starts in |
+| *not a git repo* | The folder isn't a git repository (branches and *Changes* won't work there) |
+| **@ 2,090 files · 12s ago ↻** (right) | How many files you can mention, and when that list was last updated. Click to refresh it |
+| **Green dot** (right) | Connected to RinAgent. **Red** means the PowerShell window was closed or RinAgent stopped |
+
+Hover over a chip to see the full folder path.
+
+**The browser tab** also tells you what's happening, so you can work in another tab or window and glance back:
+
+| Tab title | It means |
+|---|---|
+| **✻ Working** — *workspace* | Claude is busy |
+| **● Needs you** — *workspace* | Claude is waiting for you to approve something or answer a question |
+| **✓ Done** — *workspace* | Claude finished while you were away (clears when you come back) |
+| **✗ Error** — *workspace* | The run ended with an error |
+| **⚠ Disconnected** | RinAgent stopped (see [Troubleshooting](#13-troubleshooting)) |
+
+The tab icon shows your theme's emoji with a coloured dot for the same states.
+
+### Nightcord touches
+
+Little things that go with the Nightcord at 25:00 themes. The ones marked *voice* only appear when **Claude's voice** is on
+in the theme menu.
+
+- **Greeting.** A new, empty conversation shows a line from your member (or a plain "Ready when you are" with the voice off)
+  over a faint pattern of her motif: notes for Kanade, flowers for Mafuyu, paint dabs for Ena, sparkles for Mizuki.
+- **25:00.** At 1 AM (25:00, Nightcord's meeting time), a **🕐 25:00** pill lights up at the top. *Voice:* your member also
+  says something about the hour, once a night: click **✕** to dismiss it until tomorrow.
+- **Ask her to review.** In *Changes*, **🎨 Ask Ena to review** (or your member) has Claude review every uncommitted change
+  in her style without changing anything: Kanade checks the flow of the logic, Mafuyu lists real problems and nothing else,
+  Ena looks at UI, naming and messy structure, Mizuki hunts edge cases.
+- **Footer status.** While Claude works, the footer says who's working and for how long ("Claude is working · 14s";
+  *voice:* "🎨 Ena is sketching · 14s"), so you can see it even when you've scrolled up.
+- **Notifications** (desktop app, *voice*). The pop-up title is in her manner ("Done. Go look at it. Now."); the text under it
+  stays factual.
+- **Reactions** (*voice*). A one-line reaction when tests pass after failing, when you Undo or Redo a turn, and after compacting.
+
+All the lines are in `web/src/app/nightcord.ts` if you want to change them.
+
+### Focus mode
+
+On a laptop screen, click **⤢** at the top right (or press **Ctrl + Shift + F**) to hide the two top bars and give the
+conversation the room. A small **Changes** button and **⤡ Exit focus** stay at the top right. The message box, context meter
+and Auto switch stay where they are. RinAgent remembers focus mode until you turn it off.
+
+### Context meter: why long conversations cost more
+
+Next to the message box, **Context 92k / 200k** shows how big the conversation is, in tokens. Claude doesn't remember
+earlier messages: every time you send something, the **whole conversation** is sent again, including every file Claude
+read and every command output. So in a big conversation even "hi" is a big request. The bar turns yellow as it nears
+the auto-compact point.
+
+**Compact** has Claude write a summary of the conversation so far and continue from that, so each later message sends much
+less. Claude keeps what matters (the task, decisions, files involved) but forgets the exact details of old outputs.
+It takes a little while, and you can press **Esc** to cancel. The conversation shows a line like
+*Compacted the conversation: 182k → 11k tokens*.
+
+**Auto-compact** does this for you: after a reply that takes the conversation past **200k tokens**, RinAgent compacts it
+straight away, while it's still cheap to read. Change the point (100k, 200k, 400k or Off) under **Auto-compact** in the
+theme menu. With *Off*, Claude Code still compacts on its own, but only when the conversation is nearly full, which on
+newer models can be around 800k tokens. That's why RinAgent compacts much earlier by default.
+
+Tips that keep costs down:
+
+- **Start a New session for each new task** instead of one conversation all day. Your CLAUDE.md rules load again automatically.
+- **Reply within about 5 minutes when you can.** Recent conversation is cached and costs about a tenth as much to send
+  again. After a longer pause the whole conversation is sent at full price once more.
+- **Use @ to point at files** rather than asking Claude to search: everything it reads stays in the conversation.
+
+The cost on each **Done** line is that reply's own cost, followed by the conversation total. Hover over it to see the
+tokens. These are Claude Code's estimates at API prices; on a Pro or Max plan they count toward your usage limits instead.
+
+---
+
+## 11. Change the theme and appearance
+
+Click the button at the far right of the top bar (it shows the current theme, e.g. **🎼 Kanade**).
+
+At the top of the menu are these settings:
+
+| Setting | Choices |
+|---|---|
+| **Text font** | **Regular** (default): an easy-to-read font for text, with code, file paths and branch names in monospace. **Monospace**: everything in a code font, like a terminal. |
+| **Claude's voice** | **Normal** (default), or **Like Kanade / Mafuyu / Ena / Mizuki**: just for fun, Claude chats in the manner of your theme's member (Kanade gentle and quietly determined, Mafuyu flat and deadpan, Ena dramatic and opinionated, Mizuki cheerful and teasing), and its replies get the member's emoji. Only the tone of chat changes: code, files, commit messages, plans and warnings stay normal. It follows the theme, and a change applies from your next message in the same conversation. Each theme card in the menu describes its voice, with a sample line. |
+| **Open files in** | What **Open** buttons and diff line numbers use: **Ask each time** (default; can remember per repo), or always VS Code, Visual Studio, WebStorm, Cursor, Windsurf or VS Code Insiders, or **Off**. Remembered per-repo choices show underneath, with **Forget**. |
+| **Auto-compact** | When to compact the conversation automatically: at **100k**, **200k** (default) or **400k** tokens, or **Off** (Claude Code's own, near full). See [the context meter](#context-meter-why-long-conversations-cost-more). |
+| **Diffs** | **One column** (default): removed and added lines one under the other. **Side by side**: before on the left, after on the right. |
+
+Below them, pick one of the four Nightcord at 25:00 themes. Each option shows a small code sample in its own colours,
+so you can compare them first.
+
+| Theme | Feel |
+|---|---|
+| 🎼 **Kanade** | Midnight composer. Indigo night, silver text, rose accents. *(default)* |
+| 🥀 **Mafuyu** | Empty SEKAI. The calmest one: quiet grey-lavender, code fading from violet to sky blue. |
+| 🎨 **Ena** | Dawn sketchbook. Warm charcoal and cream paper, earthy paint colours. Least blue light, nice for late nights. |
+| 🎀 **Mizuki** | Before sunrise. Deep plum with soft candy pastels. |
+
+All four are dark themes tuned for long coding sessions, and code is easy to read in all of them. Added lines are always
+green and removed lines always red, so diffs read the same whichever you choose. Your choices are remembered in this browser.
+
+**Animations.** RinAgent uses a few short animations: new messages slide in, cards open and close smoothly, the ✻ turns while
+Claude works, approval and question cards glow briefly when they appear, and themes crossfade. They all switch off if you turn off
+**Windows Settings → Accessibility → Visual effects → Animation effects**.
+
+---
+
+## 12. Keyboard shortcuts
+
+| Keys | Does |
+|---|---|
+| **Enter** | Send your message |
+| **Shift + Enter** | New line in your message |
+| **@** | Mention a file |
+| **↑ / ↓**, **Enter / Tab** | Choose and insert a file from the @ list |
+| **Esc** | Stop Claude / close a floating panel |
+| **Ctrl + V** | Paste a screenshot into your message |
+| **Ctrl + Shift + F** | Focus mode on / off |
+| **A** / **Shift + A** / **D** | On an approval card: allow / the first *always allow* choice / deny |
+
+---
+
+## 13. Troubleshooting
+
+**Desktop app: Windows says "Windows protected your PC".**
+The app isn't signed with a certificate. Click **More info → Run anyway**. You only need to do this once.
+
+**Desktop app: no notifications appear.**
+Check **Windows Settings → System → Notifications** and make sure notifications are on for **RinAgent**. Notifications only
+appear when RinAgent isn't the window you're looking at.
+
+**The dot is red / "Not connected".**
+RinAgent isn't running. Start it again with `.\start.ps1`, then refresh the browser.
+
+**Claude replies with an authentication or API key error.**
+Check that `ANTHROPIC_API_KEY` is set (`echo $env:ANTHROPIC_API_KEY` in PowerShell), then restart RinAgent.
+
+**I changed RinAgent's code but the screen looks the same.**
+Stop RinAgent (close the PowerShell window or press **Ctrl + C**), run `.\start.ps1` again, and refresh the browser.
+It rebuilds automatically when the code has changed.
+
+**"Folder not found" when saving a workspace.**
+The path is wrong or the drive isn't connected. Use **Browse…** instead of typing it.
+
+**A folder shows "not a git repo".**
+Branches, *Changes* and *Tasks* need git. Pick the repo's top folder (the one that contains `.git`), not a sub-folder.
+
+**"+ Task" fails with "folder already exists".**
+A task with that name was created before. Pick another name, or finish or delete the old task first.
+
+**The build fails inside a task.**
+The task folder doesn't have packages installed yet. Ask Claude: *"run npm install"* or *"run dotnet restore"*.
+
+**"Finish task" refuses because of uncommitted changes.**
+That's protecting your work. Commit it first, or use **Remove anyway** if you really want to discard it.
+
+**Changes, History or Help show "404", or there's a red ⚠ bar at the top.**
+An older RinAgent is still running in another PowerShell window, and the page is talking to it. Close the other
+RinAgent windows, run `.\start.ps1` again (it offers to stop the old one for you), and click **Reload this page**.
+
+**"Port 4317 is already in use".**
+Another RinAgent is already running. `.\start.ps1` asks whether to stop it; answer **Y**. If a different program
+uses that port, change `"port"` in `workspaces.json`.
+
+**Claude did something I didn't want.**
+Nothing is committed automatically. Open **Changes** to see exactly what changed, then ask Claude to undo it
+(*"revert your change to member-list.component.ts"*) or discard it in your git tool.

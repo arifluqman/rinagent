@@ -1,0 +1,266 @@
+import { Component, ElementRef, EventEmitter, Input, Output, ViewChild, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Subject, debounceTime, switchMap } from 'rxjs';
+import { AgentService, FileHit, ago } from './agent.service';
+import { MAX_IMAGES, PromptImage, imageUrl, toPromptImage } from './images';
+
+/** What the box sends: text and any pictures pasted, dropped or picked. */
+export interface PromptInput { text: string; images: PromptImage[] }
+
+/**
+ * Prompt box with @-mention autocomplete.
+ * Type "@" then part of a file name: picks from both repos (fe:/be:).
+ * Enter = send, Shift+Enter = new line, Tab/Enter in the popup = insert.
+ * Pictures: paste (Ctrl+V), drop onto the box, or pick with the image button.
+ */
+@Component({
+  selector: 'app-mention-input',
+  standalone: true,
+  imports: [FormsModule],
+  template: `
+    <div class="wrap" [class.dragging]="dragging()" (dragover)="onDragOver($event)" (dragleave)="dragging.set(false)" (drop)="onDrop($event)">
+      @if (images().length || note()) {
+        <div class="shots">
+          @for (img of images(); track img.data; let i = $index) {
+            <span class="shot">
+              <img [src]="url(img)" alt="Picture {{ i + 1 }} to send" />
+              <button type="button" class="rm" (click)="removeImage(i)" [attr.aria-label]="'Remove picture ' + (i + 1)" title="Remove">✕</button>
+            </span>
+          }
+          @if (note()) { <span class="note" role="status">{{ note() }}</span> }
+        </div>
+      }
+      @if (open()) {
+        <div class="popup" (mousedown)="$event.preventDefault()">
+          <ul class="mono" role="listbox" aria-label="Files to mention">
+            @for (h of hits(); track h.mention; let i = $index) {
+              <li role="option" [attr.aria-selected]="i === active()" [class.active]="i === active()" (mousedown)="pick(h)">
+                <span class="alias" [style.color]="agent.aliasColors()[h.alias]">{{ h.alias }}</span>{{ h.rel }}
+              </li>
+            } @empty {
+              <li class="empty">
+                @if (searching()) { Searching… }
+                @else if (query()) { No files match “{{ query() }}”. Created it just now? Refresh the list. }
+                @else { No files listed yet. }
+              </li>
+            }
+          </ul>
+          <div class="foot">
+            @if (agent.fileStatus(); as fs) {
+              <span>{{ fs.total.toLocaleString() }} {{ fs.total === 1 ? 'file' : 'files' }} in {{ fs.roots.length }} folder{{ fs.roots.length === 1 ? '' : 's' }}</span>
+              <span class="dim">· updated {{ fs.builtAt ? agoText(fs.builtAt) : '…' }}</span>
+              @for (r of fs.roots; track r.alias) {
+                @if (r.error) { <span class="warn" [title]="r.error">· {{ r.alias }}: not a git repo</span> }
+              }
+            }
+            <span class="spacer"></span>
+            <span class="dim keys">↑↓ choose · Tab insert · Esc close</span>
+            <button type="button" (click)="refresh()" [disabled]="agent.refreshingFiles()">
+              <span [class.spin]="agent.refreshingFiles()">↻</span> Refresh
+            </button>
+          </div>
+        </div>
+      }
+      <span class="caret">&gt;</span>
+      <textarea #box rows="1" [(ngModel)]="value" [disabled]="disabled"
+        placeholder="Describe the task. Use @ to mention a file, paste a screenshot with Ctrl+V…"
+        (input)="onInput()" (keydown)="onKey($event)" (blur)="close()" (click)="onInput()" (paste)="onPaste($event)"></textarea>
+      <button type="button" class="pic" (click)="picker.click()" [disabled]="disabled || images().length >= maxImages"
+        title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture">🖼</button>
+      <input #picker type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden (change)="onPick(picker)" />
+    </div>
+  `,
+  styles: [`
+    .wrap { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; border-radius: 8px; }
+    .wrap.dragging { outline: 2px dashed var(--accent); outline-offset: 4px; }
+    .shots { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 2px 0 2px 18px; }
+    .shot { position: relative; }
+    .shot img { display: block; height: 56px; max-width: 120px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+    .shot .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%;
+      font-size: 10px; line-height: 16px; background: var(--panel-2); }
+    .note { font-size: 12px; color: var(--yellow); }
+    .pic { padding: 2px 6px; margin-top: 3px; background: transparent; border-color: transparent; font-size: 15px; opacity: .75; }
+    .pic:hover:not(:disabled) { opacity: 1; border-color: var(--border); }
+    .caret { color: var(--accent); padding-top: 6px; }
+    textarea {
+      flex: 1; resize: none; min-height: 34px; max-height: 240px; font: inherit; color: var(--text);
+      background: transparent; border: none; outline: none; padding: 6px 0;
+    }
+    .popup {
+      position: absolute; bottom: 100%; left: 0; right: 0; margin: 0 0 16px; z-index: 5;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+      box-shadow: 0 -6px 20px #0006; animation: rin-enter 140ms cubic-bezier(.2, .7, .3, 1);
+    }
+    ul { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow: auto; }
+    li { padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    li.active { background: var(--border); }
+    li.empty { cursor: default; color: var(--muted); white-space: normal; font-family: var(--ui); }
+    .foot { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-top: 1px solid var(--border);
+      font-size: 11.5px; color: var(--text); background: color-mix(in srgb, var(--bg) 40%, var(--panel-2)); white-space: nowrap; }
+    .foot .dim { color: var(--muted); }
+    .foot .warn { color: var(--yellow); }
+    .foot .spacer { flex: 1; }
+    .foot button { padding: 1px 8px; font-size: 11.5px; }
+    .foot .keys { overflow: hidden; text-overflow: ellipsis; }
+    .alias { display: inline-block; min-width: 28px; margin-right: 8px; color: var(--blue); }
+  `],
+})
+export class MentionInputComponent {
+  agent = inject(AgentService);
+  @ViewChild('box', { static: true }) box!: ElementRef<HTMLTextAreaElement>;
+  @Input() disabled = false;
+  @Output() submitted = new EventEmitter<PromptInput>();
+  /** Pictures waiting to be sent with the message. */
+  images = signal<PromptImage[]>([]);
+  note = signal('');
+  dragging = signal(false);
+  readonly maxImages = MAX_IMAGES;
+  url = imageUrl;
+
+  value = '';
+  hits = signal<FileHit[]>([]);
+  active = signal(0);
+  /** The @ popup is showing (typing after an @). */
+  open = signal(false);
+  /** What's been typed after the @. */
+  query = signal('');
+  searching = signal(false);
+  agoText = (ms: number) => ago(ms, this.agent.now());
+  private token?: { start: number; end: number };
+  private queries = new Subject<string>();
+
+  constructor() {
+    this.queries
+      .pipe(debounceTime(80), switchMap((q) => this.agent.searchFiles(q)))
+      .subscribe((h) => { this.hits.set(h); this.active.set(0); this.searching.set(false); });
+  }
+
+  close() {
+    this.open.set(false);
+    this.hits.set([]);
+  }
+
+  /** Rebuild the file list, then search again for what's typed. */
+  refresh() {
+    this.agent.refreshFiles().subscribe(() => {
+      this.searching.set(true);
+      this.queries.next(this.query());
+    });
+  }
+
+  onInput() {
+    this.autosize();
+    const el = this.box.nativeElement;
+    const before = this.value.slice(0, el.selectionStart);
+    const m = /(^|\s)@([\w:./\\-]*)$/.exec(before);
+    if (!m) { this.token = undefined; this.close(); return; }
+    this.token = { start: before.length - m[2].length - 1, end: el.selectionStart };
+    if (!this.open()) {
+      this.open.set(true);
+      if (!this.agent.fileStatus()) this.agent.loadFileStatus();
+    }
+    if (m[2] !== this.query() || !this.hits().length) {
+      this.query.set(m[2]);
+      this.searching.set(true);
+      this.queries.next(m[2]);
+    }
+  }
+
+  onKey(ev: KeyboardEvent) {
+    const list = this.hits();
+    if (this.open() && ev.key === 'Escape') { this.close(); ev.preventDefault(); return; }
+    if (this.open() && list.length) {
+      if (ev.key === 'ArrowDown') { this.active.set((this.active() + 1) % list.length); ev.preventDefault(); return; }
+      if (ev.key === 'ArrowUp') { this.active.set((this.active() - 1 + list.length) % list.length); ev.preventDefault(); return; }
+      if (ev.key === 'Enter' || ev.key === 'Tab') { this.pick(list[this.active()]); ev.preventDefault(); return; }
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      const text = this.value.trim();
+      const images = this.images();
+      if ((text || images.length) && !this.disabled) {
+        this.submitted.emit({ text, images });
+        this.setText('');
+        this.images.set([]);
+        this.note.set('');
+        setTimeout(() => this.autosize());
+      }
+    }
+  }
+
+  onPaste(ev: ClipboardEvent) {
+    const files = Array.from(ev.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return; // plain text paste
+    ev.preventDefault();
+    void this.addImages(files);
+  }
+
+  onDragOver(ev: DragEvent) {
+    if (this.disabled || !Array.from(ev.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) return;
+    ev.preventDefault();
+    this.dragging.set(true);
+  }
+
+  onDrop(ev: DragEvent) {
+    this.dragging.set(false);
+    const files = Array.from(ev.dataTransfer?.files ?? []);
+    if (!files.length || this.disabled) return;
+    ev.preventDefault();
+    void this.addImages(files);
+  }
+
+  onPick(input: HTMLInputElement) {
+    void this.addImages(Array.from(input.files ?? []));
+    input.value = '';
+  }
+
+  removeImage(i: number) {
+    this.images.update((l) => l.filter((_, j) => j !== i));
+    this.note.set('');
+  }
+
+  private async addImages(files: File[]) {
+    if (this.disabled) return;
+    this.note.set('');
+    let skipped = 0, over = 0;
+    for (const f of files) {
+      if (this.images().length >= MAX_IMAGES) { over++; continue; }
+      const img = await toPromptImage(f).catch(() => null);
+      if (img) this.images.update((l) => [...l, img]);
+      else skipped++;
+    }
+    const notes = [];
+    if (skipped) notes.push(`${skipped === 1 ? "That file isn't" : `${skipped} files aren't`} a picture Claude can read (PNG, JPEG, GIF or WebP).`);
+    if (over) notes.push(`Up to ${MAX_IMAGES} pictures per message.`);
+    this.note.set(notes.join(' '));
+    this.box.nativeElement.focus();
+  }
+
+  pick(h: FileHit) {
+    if (!this.token) return;
+    const insert = `@${h.mention} `;
+    this.setText(this.value.slice(0, this.token.start) + insert + this.value.slice(this.token.end));
+    const pos = this.token.start + insert.length;
+    this.close();
+    this.token = undefined;
+    setTimeout(() => { const el = this.box.nativeElement; el.focus(); el.setSelectionRange(pos, pos); this.autosize(); });
+  }
+
+  /**
+   * Sets the box's text and writes it to the element straight away. Relying on ngModel alone misses changes
+   * when typing and Enter land in the same frame (Angular sees the bound value go from '' to '' and skips the update),
+   * which left sent text sitting in the box.
+   */
+  private setText(v: string) {
+    this.value = v;
+    this.box.nativeElement.value = v;
+  }
+
+  focus() { this.box.nativeElement.focus(); }
+
+  private autosize() {
+    const el = this.box.nativeElement;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+  }
+}

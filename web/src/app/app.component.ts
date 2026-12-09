@@ -1,0 +1,922 @@
+import { Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { JsonPipe, NgTemplateOutlet } from '@angular/common';
+import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
+import { EDITORS, firstChangedLine, joinPath } from './editor';
+import { OpenerService } from './opener.service';
+import { DiffViewComponent } from './diff-view.component';
+import { MarkdownPipe } from './markdown.pipe';
+import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from './panels.component';
+import { MentionInputComponent } from './mention-input.component';
+import { QuestionCardComponent } from './question-card.component';
+import { WorkspaceEditorComponent } from './workspace-editor.component';
+import { TaskDialogComponent } from './task-dialog.component';
+import { API_VERSION } from './version';
+import { proposedPatch } from './proposed-patch';
+import { COLOR_EMOJI, COLOR_HEX } from './colors';
+import { ThemePickerComponent } from './theme-picker.component';
+import { ThemeService } from './theme.service';
+import { setupTabStatus } from './tab-status';
+import { desktop } from './desktop';
+import { PromptImage, imageUrl } from './images';
+import { PHRASE_EVERY_MS, WORKING_PHRASES, elapsed, withEllipsis } from './working';
+import { THEMES } from './themes';
+import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './nightcord';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, WorkspaceEditorComponent, TaskDialogComponent,
+    DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
+  template: `
+    @if (serverProblem()) {
+      <div class="stale">
+        ⚠ {{ serverProblem() }}
+        @if (isDesktop) { Restart the RinAgent app, then } @else { Close any other RinAgent PowerShell windows, run <code>.\\start.ps1</code> again, then }
+        <button (click)="reloadPage()">Reload this page</button>
+      </div>
+    }
+    @if (wsColor()) { <div class="stripe" [style.background]="wsColor()" aria-hidden="true"></div> }
+    <header>
+      <span class="logo"><span class="star" aria-hidden="true">✻</span> <span class="word" [style.--logo]="logoGradient">RinAgent</span></span><span class="by" title="RinAgent, made by @heyakariin">@heyakariin</span>
+      <select [ngModel]="workspaceId()" (ngModelChange)="open($event)" [disabled]="agent.busy()">
+        @for (w of ordered(); track w.id) {
+          <option [value]="w.id">{{ w.task ? '\u00a0\u00a0\u00a0⎇ ' : '' }}{{ w.color ? emoji[w.color] + ' ' : '' }}{{ w.task ? w.task.name : w.name }}</option>
+        }
+      </select>
+      <button (click)="editing.set(workspaceId())" [disabled]="!workspaceId() || agent.busy()" title="Change folders">Edit</button>
+      <button (click)="editing.set('')" [disabled]="agent.busy()" title="New workspace">+ New</button>
+      @if (current() && !current()!.task) {
+        <button (click)="creatingTask.set(true)" [disabled]="agent.busy()" title="New branch + worktree in each repo">+ Task</button>
+      }
+      <span class="spacer"></span>
+      <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
+        Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
+      </button>
+      <button (click)="panel.set('history')" [disabled]="!workspaceId() || agent.busy()" title="Open an earlier conversation">History</button>
+      <button (click)="agent.newSession()" [disabled]="agent.busy()" title="Start a fresh conversation">New session</button>
+      <button (click)="panel.set('help')" title="How to use RinAgent">? Help</button>
+      <button (click)="theme.focus.set(true)" title="Focus mode: hide these bars so the conversation gets the room (Ctrl+Shift+F)" aria-label="Focus mode">⤢</button>
+      @if (twentyFive()) {
+        <span class="tf" [title]="twentyFiveLine()" aria-label="It's 25:00">🕐 25:00</span>
+      }
+      <app-theme-picker />
+    </header>
+
+    <div class="subbar">
+      <div class="roots">
+        @for (r of agent.roots(); track r.alias) {
+          <span class="root" [title]="r.label + ': ' + (r.branch ?? '') + '\n' + r.path">
+            <b [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</b>
+            @if (r.branch) {
+              <span class="branch mono">⎇ {{ r.branch }}</span>
+              @if (r.dirty) { <span class="dirty">●{{ r.dirty }}</span> }
+            } @else { <span class="dirty">not a git repo</span> }
+            @if (r.primary) { <span class="tag">cwd</span> }
+          </span>
+        }
+      </div>
+      <span class="spacer"></span>
+      @if (agent.fileStatus(); as fs) {
+        <button class="meter" (click)="agent.refreshFiles()" [disabled]="agent.refreshingFiles()" [title]="filesTooltip()"
+          [attr.aria-label]="'Files available to mention: ' + fs.total + '. Click to refresh the list.'">
+          <span class="at">&#64;</span> {{ fs.total.toLocaleString() }} {{ fs.total === 1 ? 'file' : 'files' }}
+          @if (filesProblem()) { <span class="warn" aria-hidden="true">⚠</span> }
+          <span class="muted">· {{ fs.builtAt ? agoText(fs.builtAt) : 'listing…' }}</span>
+          <span class="re" [class.spin]="agent.refreshingFiles() || fs.refreshing" aria-hidden="true">↻</span>
+        </button>
+      }
+      <span class="model">{{ agent.model() }}</span>
+      <span class="dot" [class.on]="agent.connected()" [title]="agent.connected() ? 'Connected' : 'Not connected to the RinAgent server'"></span>
+    </div>
+
+    @if (theme.focus()) {
+      <div class="unfocus">
+        <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
+          Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
+        </button>
+        <button (click)="theme.focus.set(false)" title="Show the top bars again (Ctrl+Shift+F)">⤡ Exit focus</button>
+      </div>
+    }
+    @if (opener.pending(); as p) {
+      <div class="pick-backdrop" (click)="opener.cancel()" (keydown.escape)="opener.cancel()">
+        <div class="pick" role="dialog" aria-modal="true" aria-labelledby="pick-title" (click)="$event.stopPropagation()">
+          <h3 id="pick-title">Open <span class="mono">{{ baseName(p.file) }}</span>@if (p.line) { at line {{ p.line }} } in…</h3>
+          <div class="pick-list">
+            @for (ed of editors; track ed.id; let i = $index) {
+              @let missing = ed.via === 'server' && !!opener.found() && !isFound(ed.id);
+              <button (click)="opener.choose(ed.id)" [disabled]="missing" [attr.autofocus]="i === 0 ? '' : null"
+                [title]="missing ? ed.name + ' wasn\u2019t found on this computer' : ed.note ? ed.name + ': ' + ed.note : 'Open in ' + ed.name">
+                <span>{{ ed.name }}</span>
+                @if (missing) { <span class="muted">not found</span> }
+                @else if (ed.via === 'server' && !opener.found()) { <span class="muted">checking…</span> }
+                @else if (ed.note && p.line) { <span class="muted">{{ ed.note }}</span> }
+              </button>
+            }
+          </div>
+          @if (p.root) {
+            <label class="pick-remember"><input type="checkbox" [checked]="opener.remember()" (change)="opener.remember.set($any($event.target).checked)" />
+              Always use this for <b>{{ p.root.label || p.root.alias }}</b></label>
+          }
+          <div class="pick-foot"><span class="muted">Change this later under <b>Open files in</b> in the theme menu.</span>
+            <button (click)="opener.cancel()">Cancel</button></div>
+        </div>
+      </div>
+    }
+    @if (opener.message(); as m) { <div class="open-msg" role="alert">{{ m }}</div> }
+    @if (nightNote(); as n) {
+      <div class="night" role="status">
+        <span>{{ n }}</span>
+        <button (click)="dismissNight()" aria-label="Dismiss" title="Dismiss for tonight">✕</button>
+      </div>
+    }
+    <main #scroller [class.motif]="!agent.entries().length && !!workspaceId()" [style.--motif]="motifBg()">
+      @if (!agent.entries().length) {
+        @if (workspaceId()) {
+          <div class="greet">
+            @if (theme.persona()) { <span class="greet-emoji" aria-hidden="true">{{ theme.current().emoji }}</span> }
+            <p class="greet-line">{{ greeting() }}</p>
+            <p class="hint">Use <b>&#64;</b> to point at a file in any of this workspace's folders, or paste a screenshot.
+              New here? Click <b>? Help</b> at the top right.</p>
+          </div>
+        } @else { <p class="hint">Set up a workspace to begin.</p> }
+      }
+      @for (item of view(); track item.key) {
+        @if (item.group; as g) {
+          <div class="entry">
+            <button type="button" class="fold" [class.open]="expanded().has(item.key)" (click)="toggleFold(item.key)"
+              [attr.aria-expanded]="expanded().has(item.key)" [title]="expanded().has(item.key) ? 'Fold these steps' : 'Show each step'">
+              <span class="tri" aria-hidden="true">▸</span>
+              <span>{{ g.summary }}</span>
+              @if (g.added || g.removed) { <span class="plus">+{{ g.added }}</span> <span class="minus">−{{ g.removed }}</span> }
+              @if (g.failed) { <span class="minus">· {{ g.failed }} failed</span> }
+            </button>
+          </div>
+          @if (expanded().has(item.key)) {
+            <div class="folded" animate.enter="open-anim" animate.leave="close-anim">
+              @for (e of g.entries; track $index) { <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: e }" /> }
+            </div>
+          }
+        } @else {
+          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item.entry }" />
+        }
+      }
+      <ng-template #entryTpl let-e>
+        <div class="entry" [class.enter]="!e.quiet && e.kind !== 'permission' && e.kind !== 'question'"
+             [class.attention]="!e.quiet && ((e.kind === 'permission' && !e.answered) || (e.kind === 'question' && !e.answers))">
+        @switch (e.kind) {
+          @case ('user') {
+            <div class="user">&gt; {{ e.text }}
+              @if (e.images?.length) {
+                <div class="shots">
+                  @for (img of e.images; track $index) {
+                    <button type="button" class="shot" [class.big]="bigShot() === img.data" (click)="bigShot.set(bigShot() === img.data ? '' : img.data)"
+                      [title]="bigShot() === img.data ? 'Click to shrink' : 'Click to enlarge'"><img [src]="imgUrl(img)" alt="Picture sent with this message" /></button>
+                  }
+                </div>
+              }
+            </div>
+          }
+          @case ('text') {
+            <div class="text" [class.live]="e.live"><span class="bullet" [class.emoji]="!!theme.persona()">{{ theme.persona() ? theme.current().emoji : '⏺' }}</span><div class="md" [innerHTML]="e.text | markdown"></div></div>
+          }
+          @case ('tool') {
+            <div class="tool" [class.err]="e.isError">
+              <div class="tool-head" (click)="agent.toggle(e)">
+                <span class="state">{{ e.result === undefined ? '◌' : e.isError ? '✗' : '✓' }}</span>
+                <b>{{ e.name }}</b> <span class="muted mono">{{ e.diff?.path ?? summary(e.name, e.input) }}</span>
+                @if (e.diff) {
+                  <span class="stats">@if (e.diff.created) { <span class="muted">new file</span> }
+                    <span class="plus">+{{ e.diff.added }}</span> <span class="minus">−{{ e.diff.removed }}</span></span>
+                }
+                @if (fileOf(e.input) && theme.editor() !== 'off') {
+                  <button class="open" [class.push]="!e.diff" (click)="$event.stopPropagation(); openTool(e)"
+                    title="Open in your editor{{ e.diff ? ', at the first change' : '' }}">Open</button>
+                }
+              </div>
+              @if (isOpen(e)) {
+                <div class="tool-body" animate.enter="open-anim" animate.leave="close-anim">
+                @if (e.diff) {
+                  <app-diff-view [patch]="e.diff.patch" [path]="e.diff.path" [openPath]="fileOf(e.input)" />
+                } @else if (proposed(e.input)) {
+                  <app-diff-view [patch]="proposed(e.input)!" [path]="e.input.file_path" [openPath]="fileOf(e.input)" />
+                } @else {
+                  <pre>{{ e.input | json }}</pre>
+                }
+                @if (e.result !== undefined && (!e.diff || e.isError)) { <pre class="result">{{ e.result }}</pre> }
+                </div>
+              }
+            </div>
+          }
+          @case ('permission') {
+            <div class="perm">
+              @if (e.toolName === 'ExitPlanMode') {
+                <div><b>Claude's plan is ready.</b><span class="muted">&nbsp;Approve it to let Claude start making changes.</span></div>
+                @if (e.input?.plan) {
+                  <div class="plan md" [innerHTML]="e.input.plan | markdown: 'doc'"></div>
+                  @if (e.input.planFile) { <div class="plan-src muted">From Claude's plan file <span class="mono">{{ e.input.planFile }}</span></div> }
+                } @else {
+                  <div class="plan missing">
+                    Claude asked to leave plan mode but didn't include the plan, and no plan file from this conversation was found.
+                    You can <b>Keep planning</b> and ask Claude to show the plan here, or look in
+                    <span class="mono">{{ (e.input?.planDirs ?? ['~/.claude/plans']).join(' or ') }}</span>.
+                  </div>
+                }
+              } @else {
+                <div>Allow <b>{{ e.toolName }}</b>? <span class="muted mono">{{ summary(e.toolName, e.input) }}</span></div>
+                @if (proposed(e.input)) {
+                  <app-diff-view class="preview" [patch]="proposed(e.input)!" [path]="e.input.file_path"
+                    [openPath]="e.toolName === 'Write' ? undefined : fileOf(e.input)" />
+                } @else if (e.input?.command) {
+                  <pre class="cmd">{{ e.input.command }}</pre>
+                }
+              }
+              @if (e.answered) {
+                <span class="muted">→ {{ e.toolName === 'ExitPlanMode'
+                  ? (e.answered === 'allow' ? 'plan approved' : 'kept planning')
+                  : (e.answered === 'allow' ? 'allowed' : 'denied') }}@if (e.alwaysChosen) {, and won't ask again: {{ e.alwaysChosen.label }} {{ e.alwaysChosen.scope }}}</span>
+              } @else if (e.toolName === 'ExitPlanMode') {
+                <div class="perm-actions">
+                  <button (click)="agent.answer(e, true)">Approve plan <kbd>A</kbd></button>
+                  <button (click)="agent.answer(e, false)">Keep planning <kbd>D</kbd></button>
+                  <span class="muted">To change the plan, click Keep planning and type what to change.</span>
+                </div>
+              } @else {
+                <div class="perm-actions">
+                  <button class="allow" (click)="agent.answer(e, true)">Allow <kbd>A</kbd></button>
+                  @for (a of e.always ?? []; track a.index; let first = $first) {
+                    <button class="always" (click)="agent.answer(e, true, a)" [title]="'Allow this, and stop asking: ' + a.label + ' ' + a.scope">
+                      {{ a.label }} <span class="scope">{{ a.scope }}</span>@if (first) { <kbd>Shift+A</kbd> }
+                    </button>
+                  }
+                  <button (click)="agent.answer(e, false)">Deny <kbd>D</kbd></button>
+                </div>
+              }
+            </div>
+          }
+          @case ('question') {
+            <app-question-card [questions]="e.questions" [answered]="e.answers" (reply)="agent.answerQuestion(e, $event)" />
+          }
+          @case ('done') {
+            <div class="done muted">
+              {{ e.isError ? 'Finished with error' : 'Done' }}
+              @if (e.durationMs) { · {{ (e.durationMs / 1000).toFixed(1) }}s }
+              @if (e.costUsd !== undefined || e.sessionCostUsd) {
+                <span class="cost" [title]="costTitle(e)">
+                  @if (e.costUsd !== undefined) { · \${{ e.costUsd.toFixed(4) }} this reply }
+                  @if (e.sessionCostUsd) { · \${{ e.sessionCostUsd.toFixed(4) }} conversation so far }
+                </span>
+              }
+            </div>
+          }
+          @case ('error') { <div class="error">✗ {{ e.text }}</div> }
+          @case ('reaction') { <div class="reaction"><span aria-hidden="true">{{ e.emoji }}</span> {{ e.text }}</div> }
+          @case ('compact') {
+            <div class="compact-line" [class.failed]="e.state === 'failed'" role="status">
+              <span class="ico" [class.spin]="e.state === 'running'">⟲</span>
+              @switch (e.state) {
+                @case ('running') {
+                  {{ e.trigger === 'auto' ? 'Auto-compacting' : 'Compacting' }} the conversation{{ e.tokens ? ' (' + tokens(e.tokens) + ' tokens)' : '' }}…
+                  <span class="muted">Claude is writing a summary to continue from. Esc to cancel.</span>
+                }
+                @case ('done') {
+                  {{ e.trigger === 'auto' ? 'Auto-compacted' : e.trigger === 'claude' ? 'Claude Code compacted' : 'Compacted' }} the conversation@if (e.before) {: {{ tokens(e.before) }} → {{ e.after ? tokens(e.after) : 'a summary' }} tokens}.
+                  @if (e.costUsd) { <span class="muted">· \${{ e.costUsd.toFixed(4) }}</span> }
+                  @if (e.trigger === 'claude') { <span class="muted">It was close to the limit.</span> }
+                }
+                @case ('failed') { Couldn't compact: {{ e.error }} }
+              }
+            </div>
+          }
+          @case ('turn') {
+            <div class="turn">
+              <span class="muted">Changed {{ e.files.length }} {{ e.files.length === 1 ? 'file' : 'files' }}</span>
+              @for (f of e.files; track f.alias + f.path) {
+                @if (existsNow(f, isUndone(e, f)) && theme.editor() !== 'off') {
+                  <button class="chip" [class.undone]="isUndone(e, f)" [attr.data-s]="f.status" (click)="openTurnFile(f)"
+                    [title]="f.alias + ':' + f.path + ' (' + f.status + (isUndone(e, f) ? ', undone' : '') + ') — open in your editor'">
+                    <span class="mark">{{ mark(f.status) }}</span>{{ nameOf(f.path) }}</button>
+                } @else {
+                  <span class="chip off" [class.undone]="isUndone(e, f)" [attr.data-s]="f.status"
+                    [title]="f.alias + ':' + f.path + ' (' + f.status + (isUndone(e, f) ? ', undone' : '') + ')'">
+                    <span class="mark">{{ mark(f.status) }}</span>{{ nameOf(f.path) }}</span>
+                }
+              }
+              <button class="undo" (click)="agent.undoTurn(e, !!e.undone)" [disabled]="agent.busy() || e.working"
+                [title]="e.undone ? 'Re-apply the changes Claude made in this turn' : 'Put these files back the way they were before this turn. Your own later edits are kept.'">
+                {{ e.working ? 'Working…' : e.undone ? '↷ Redo' : '↶ Undo this turn' }}</button>
+              @if (e.result; as r) {
+                <div class="undo-result">
+                  @if (r.restored.length) { {{ r.redo ? 'Re-applied' : 'Put back' }} {{ r.restored.length }} {{ r.restored.length === 1 ? 'file' : 'files' }}. }
+                  @else if (!r.skipped.length && !r.failed.length) { Nothing to put back. }
+                  @if (r.skipped.length) {
+                    <span class="warn">Left alone because they've changed since: {{ names(r.skipped) }}.</span>
+                  }
+                  @if (r.failed.length) { <span class="err">Couldn't restore: {{ failedText(r.failed) }}.</span> }
+                </div>
+              }
+            </div>
+          }
+        }
+        </div>
+      </ng-template>
+      @if (agent.busy()) {
+        <div class="working enter"><span class="spin" aria-hidden="true">✻</span>
+          <!-- keyed by the phrase, so each new phrase slides in -->
+          @for (w of [working().phrase]; track w) { <span class="phrase">{{ w }}</span> }
+          <span class="secs">{{ working().time }}</span></div>
+      }
+    </main>
+
+    <footer [style.--ws]="wsColor() || 'var(--border)'" [class.colored]="!!wsColor()">
+      @if (current()) {
+        <span class="target" title="Your message goes to this {{ current()!.task ? 'task' : 'workspace' }}">
+          Typing into <b>{{ current()!.task ? current()!.task!.name : current()!.name }}</b>
+        </span>
+      }
+      @if (agent.modeNote()) {
+        <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.modeNote.set('')" aria-label="Dismiss">✕</button></div>
+      }
+      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" />
+      @if (ctx(); as c) {
+        <div class="ctxmeter" [class.warn]="c.level === 'warn'" [class.over]="c.level === 'over'" [title]="c.title">
+          <div class="ctx-top">
+            <span class="ctx-label">Context</span>
+            <span class="ctx-num">{{ tokens(c.used) }}</span><span class="muted">/ {{ tokens(c.limit) }}</span>
+            <button class="compact" (click)="agent.compact()" [disabled]="agent.busy() || c.used < 30000"
+              [title]="c.used < 30000 ? 'Nothing worth compacting yet' : 'Replace the conversation so far with a summary, so each message sends less'">Compact</button>
+          </div>
+          <div class="ctx-bar" role="meter" [attr.aria-valuenow]="c.used" [attr.aria-valuemax]="c.limit" aria-label="Conversation size">
+            <span [style.width.%]="c.pct"></span>
+          </div>
+        </div>
+      }
+      <div class="mode" [title]="modeTooltip()">
+        <button type="button" role="switch" class="switch" [attr.aria-checked]="autoOn()" [class.on]="autoOn()"
+          [class.busy]="agent.modeSwitching()" [disabled]="!agent.connected() || agent.modeSwitching()"
+          (click)="toggleAuto()" aria-label="Auto mode">
+          <span class="knob"></span>
+        </button>
+        <span class="mode-label">
+          <b>Auto</b>
+          <span class="muted">{{ agent.modeSwitching() ? 'switching…' : autoOn() ? 'Claude decides' : modeName(agent.mode()) }}</span>
+        </span>
+      </div>
+      @if (agent.busy()) {
+        <span class="who" role="status">{{ footerStatus() }}</span>
+        <button class="stop" (click)="agent.interrupt()">Stop (Esc)</button>
+      }
+    </footer>
+
+    @if (editing() !== null) {
+      <app-workspace-editor [workspaceId]="editing() || undefined" [canCancel]="workspaces().length > 0"
+        (closed)="editorClosed($event)" />
+    }
+    @switch (panel()) {
+      @case ('changes') { <app-changes-panel (closed)="panel.set(null)" /> }
+      @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
+      @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
+    }
+    @if (creatingTask() && current()) {
+      <app-task-dialog [workspaceId]="current()!.id" [workspaceName]="current()!.name" (closed)="taskClosed($event)" />
+    }
+  `,
+  styles: [`
+    :host { display: flex; flex-direction: column; height: 100vh; --dock: min(var(--dock-w, 460px), calc(100vw - 420px)); }
+    :host.docked { padding-right: var(--dock); }
+    :host.docked header { flex-wrap: wrap; row-gap: 6px; }
+    :host.focus header, :host.focus .subbar { display: none; }
+    :host.focus main { padding-top: 40px; }
+    .unfocus { position: fixed; top: 8px; right: 12px; z-index: 7; display: flex; gap: 6px; }
+    :host.docked .unfocus { right: calc(var(--dock) + 12px); }
+    .unfocus button { font-size: 12px; padding: 2px 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
+    .mode { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; white-space: nowrap; }
+    .switch { position: relative; width: 34px; height: 20px; padding: 0; border-radius: 999px; flex: none;
+      background: var(--panel-2); border: 1px solid var(--border); transition: background-color .18s ease, border-color .18s ease; }
+    .switch .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+      background: var(--muted); transition: transform .18s cubic-bezier(.2,.7,.3,1), background-color .18s ease; }
+    .switch.on { background: color-mix(in srgb, var(--accent) 30%, var(--panel-2)); border-color: var(--accent); }
+    .switch.on .knob { transform: translateX(14px); background: var(--accent); }
+    .switch.busy .knob { opacity: .6; }
+    .mode-label { display: flex; flex-direction: column; line-height: 1.15; font-size: 12px; }
+    .mode-label b { color: var(--heading); font-weight: 600; }
+    .mode-label .muted { color: var(--muted); font-size: 11px; }
+    .mode-note { position: absolute; left: 14px; right: 14px; bottom: calc(100% + 16px); z-index: 4; display: flex; gap: 8px; align-items: center;
+      padding: 6px 10px; font-size: 12.5px; border: 1px solid var(--yellow); border-radius: 8px;
+      background: color-mix(in srgb, var(--yellow) 10%, var(--panel)); animation: rin-enter 160ms ease-out; }
+    .mode-note .x { margin-left: auto; padding: 0 6px; font-size: 11px; }
+    .stale { padding: 8px 14px; background: color-mix(in srgb, var(--red) 14%, transparent); border-bottom: 1px solid var(--red); color: var(--text); }
+    .stale code { color: var(--yellow); }
+    .stale button { margin-left: 4px; }
+    header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: nowrap; white-space: nowrap; }
+    .logo { color: var(--accent); font-weight: bold; font-size: 18px; letter-spacing: .01em; line-height: 1; }
+    .logo .star { font-size: 17px; }
+    /* "RinAgent" runs through the four members' colours: Kanade, Mafuyu, Ena, Mizuki */
+    .logo .word { background: var(--logo); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .by { color: var(--muted); font-size: 11.5px; margin-left: -4px; opacity: .8; align-self: center; padding-top: 3px; }
+    @media (max-width: 900px) { .by { display: none; } }
+    .subbar { display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .roots { display: flex; gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+    .meter { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; font-size: 12px; border-radius: 999px; background: transparent; }
+    .ctx .at { color: var(--accent); font-weight: 600; }
+    .ctx .muted { color: var(--muted); }
+    .ctx .warn { color: var(--yellow); }
+    .ctx .re { color: var(--muted); display: inline-block; }
+    .ctx:hover:not(:disabled) .re { color: var(--accent); }
+    .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 11px; text-align: center; }
+    .root { display: flex; gap: 6px; align-items: center; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); }
+    .root { min-width: 0; }
+    .branch { color: var(--green); overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+    .dirty { color: var(--yellow); font-size: 12px; }
+    .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+    .spacer { flex: 1; }
+    .model { color: var(--muted); font-size: 12px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+    .dot.on { background: var(--green); }
+    main { flex: 1; overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+    main.motif { background-image: var(--motif); background-size: 140px 140px; }
+    .greet { margin: auto; text-align: center; max-width: 520px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: 18px 22px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+    .greet-emoji { font-size: 30px; }
+    .greet-line { margin: 0; font-size: 16px; color: var(--heading); }
+    .greet .hint { margin: 0; }
+    .reaction { font-size: 13px; font-style: italic; color: var(--accent); padding-left: 2px; }
+    .tf { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent);
+      font-variant-numeric: tabular-nums; cursor: default; }
+    .night { display: flex; gap: 10px; align-items: center; margin: 8px 18px 0; padding: 8px 12px; border-radius: 8px;
+      border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); font-size: 13px; }
+    .night span { flex: 1; }
+    .night button { padding: 0 8px; }
+    .pick-backdrop { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 30; }
+    .pick { width: min(420px, 92vw); display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 12px;
+      background: var(--panel); border: 1px solid var(--border); }
+    .pick h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+    .pick-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pick-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; }
+    .pick-list button .muted { font-size: 11.5px; }
+    .pick-remember { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+    .pick-foot { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+    .pick-foot .muted { flex: 1; }
+    .open-msg { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 31; padding: 8px 14px; border-radius: 8px;
+      background: var(--panel); border: 1px solid var(--red); color: var(--text); font-size: 13px; max-width: 90vw; }
+    .who { align-self: center; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .hint, .muted { color: var(--muted); }
+    .user { color: var(--muted); white-space: pre-wrap; border-left: 2px solid var(--accent); padding-left: 10px; }
+    .user .shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .user .shot { padding: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: none; cursor: zoom-in; }
+    .user .shot img { display: block; max-height: 120px; max-width: 220px; }
+    .user .shot.big { cursor: zoom-out; }
+    .user .shot.big img { max-height: 70vh; max-width: 100%; }
+    .fold { display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left; padding: 3px 8px; font-size: 12.5px;
+      color: var(--muted); background: transparent; border: 1px dashed var(--border); border-radius: 6px; }
+    .fold:hover { color: var(--text); border-style: solid; }
+    .fold .tri { display: inline-block; transition: transform .15s ease; }
+    .fold.open .tri { transform: rotate(90deg); }
+    .folded { border-left: 1px dashed var(--border); margin-left: 12px; padding-left: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .text { display: grid; grid-template-columns: 18px minmax(0, 1fr); } /* minmax: long code lines scroll instead of overflowing */
+    .bullet { color: var(--text); }
+    .bullet.emoji { font-size: 13px; }
+    .tool { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
+    .tool.err { border-color: var(--red); }
+    .tool-head { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 6px; align-items: baseline; }
+    .tool-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+    .stats { margin-left: auto; font-size: 12px; }
+    .plus { color: var(--green); } .minus { color: var(--red); }
+    .tool app-diff-view { display: block; border-top: 1px solid var(--border); }
+    .state { display: inline-block; width: 16px; color: var(--green); }
+    .tool.err .state { color: var(--red); }
+    pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--border); white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; font-size: 12px; }
+    .result { color: var(--muted); }
+    .perm { border: 1px solid var(--yellow); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+    .perm-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .perm-actions .allow { border-color: color-mix(in srgb, var(--green) 55%, var(--border)); }
+    .perm-actions .always .scope { color: var(--muted); font-size: 11.5px; margin-left: 2px; }
+    .plan-src { font-size: 11.5px; margin-top: -2px; }
+    .plan.missing { color: var(--muted); font-size: 13px; }
+    .plan { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); max-height: 420px; overflow: auto; }
+    .preview { display: block; width: 100%; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+    .cmd { width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--syn-string); }
+    .del { color: var(--red); text-decoration: line-through; }
+    .add { color: var(--green); }
+    .done { font-size: 12px; }
+    .ctxmeter { display: flex; flex-direction: column; gap: 3px; padding-bottom: 4px; white-space: nowrap; font-size: 12px; min-width: 150px; }
+    .ctx-top { display: flex; align-items: baseline; gap: 4px; }
+    .ctx-label { color: var(--muted); margin-right: 2px; }
+    .ctx-num { font-family: var(--mono); font-weight: 600; }
+    .ctxmeter .compact { margin-left: auto; padding: 0 7px; font-size: 11.5px; line-height: 18px; }
+    .ctx-bar { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+    .ctx-bar span { display: block; height: 100%; background: var(--green); border-radius: 2px; transition: width .4s ease, background-color .4s; }
+    .ctxmeter.warn .ctx-bar span { background: var(--yellow); }
+    .ctxmeter.over .ctx-bar span { background: var(--red); }
+    .ctxmeter.over .ctx-num { color: var(--red); }
+    .compact-line { font-size: 12.5px; color: var(--fg); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+    .compact-line .ico { color: var(--accent); display: inline-block; }
+    .compact-line .ico.spin { animation: spin 1.6s linear infinite; }
+    .compact-line.failed { color: var(--red); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    kbd { font-family: var(--mono); font-size: 10.5px; padding: 0 4px; margin-left: 4px; border: 1px solid var(--border);
+      border-bottom-width: 2px; border-radius: 4px; color: var(--muted); background: var(--bg); }
+    .tool-head .open { margin-left: 8px; padding: 0 8px; font-size: 11.5px; line-height: 18px; align-self: center; }
+    .tool-head .open.push { margin-left: auto; }
+    .turn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
+    .turn .chip { display: inline-flex; gap: 4px; align-items: baseline; padding: 0 8px; border-radius: 999px; font-size: 12px; line-height: 20px;
+      border: 1px solid var(--border); background: var(--panel); font-family: var(--mono); }
+    .turn .chip.off { color: var(--muted); }
+    .turn .chip .mark { color: var(--yellow); }
+    .turn .chip[data-s="added"] .mark { color: var(--green); }
+    .turn .chip[data-s="deleted"] .mark { color: var(--red); }
+    .turn .chip.undone { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+    .turn .undo { margin-left: 4px; padding: 1px 10px; font-size: 12px; }
+    .undo-result { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+    .undo-result .warn { color: var(--yellow); }
+    .undo-result .err { color: var(--red); }
+    .error { color: var(--red); white-space: pre-wrap; }
+    .working { color: var(--muted); }
+    .working .spin { color: var(--accent); margin-right: 4px; }
+    .working .secs { margin-left: 6px; font-size: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
+    /* A soft light sweeps across the words (tinted with the theme's accent); a new phrase slides up into place. */
+    .working .phrase {
+      display: inline-block; margin-left: 2px;
+      background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 38%,
+        color-mix(in srgb, var(--accent) 55%, var(--heading)) 50%, var(--muted) 62%, var(--muted) 100%);
+      background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+      animation: phrase-shimmer 2.4s linear infinite, phrase-in .38s cubic-bezier(.2,.8,.3,1);
+    }
+    @keyframes phrase-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+    @keyframes phrase-in { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+    .entry { min-width: 0; border-radius: 6px; }
+    .entry.attention { --glow: var(--yellow); }
+    .entry.attention:has(app-question-card) { --glow: var(--accent); }
+    footer { position: relative; display: flex; gap: 10px; align-items: flex-end; padding: 14px 14px 10px; border-top: 1px solid var(--border); background: var(--panel); }
+    footer.colored { border-top: 2px solid var(--ws); }
+    .target { position: absolute; top: -11px; left: 14px; padding: 0 9px; font-size: 11.5px; line-height: 20px; color: var(--muted);
+      background: var(--panel); border: 1px solid var(--ws); border-radius: 10px; white-space: nowrap; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+    .target b { color: var(--heading); font-weight: 600; }
+    footer.colored .target b { color: var(--ws); }
+    .stripe { height: 4px; flex: none; }
+    footer app-mention-input { flex: 1; }
+  `],
+  host: {
+    '(document:keydown.escape)': 'agent.busy() && agent.interrupt()',
+    '(document:keydown)': 'onKey($event)',
+    '(document:keydown.control.shift.f)': 'toggleFocus($event)',
+    '[class.docked]': "!!panel() && theme.dock() === 'dock'",
+    '[class.focus]': 'theme.focus()',
+    '[style.--dock-w.px]': 'theme.dockWidth()',
+  },
+})
+export class AppComponent {
+  agent = inject(AgentService);
+  theme = inject(ThemeService); // applies the saved theme on startup
+  opener = inject(OpenerService);
+  editors = EDITORS;
+  isFound = (id: string) => !!(this.opener.found() as Record<string, boolean> | null)?.[id];
+  /** The logo's gradient: each member's accent colour, in Nightcord order. */
+  readonly logoGradient = `linear-gradient(90deg, ${(['kanade', 'mafuyu', 'ena', 'mizuki'] as const)
+    .map((id) => THEMES.find((t) => t.id === id)!.colors.accent).join(', ')})`;
+  /** "D:\\work\\app\\x.ts" → "x.ts" */
+  baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  workspaces = signal<Workspace[]>([]);
+  workspaceId = signal('');
+  /** One-line tool summary with paths shortened to alias:relative, e.g. be:Controllers/MemberController.cs */
+  summary = (name: string, input: any) => {
+    let text = toolSummary(name, input);
+    for (const r of this.agent.roots()) {
+      const root = r.path.replace(/[\\/]+$/, '');
+      if (text.toLowerCase().startsWith(root.toLowerCase()) && /[\\/]/.test(text.charAt(root.length))) {
+        return `${r.alias}:${text.slice(root.length + 1).replace(/\\/g, '/')}`;
+      }
+    }
+    return text;
+  };
+  @ViewChild('scroller') scroller?: ElementRef<HTMLElement>;
+
+  /** null = editor closed, '' = new workspace, otherwise the id being edited */
+  editing = signal<string | null>(null);
+  creatingTask = signal(false);
+  modeName = (m: string) => MODE_NAMES[m] ?? m;
+  autoOn = computed(() => this.agent.mode() === 'auto');
+  modeTooltip = computed(() =>
+    `Auto mode: Claude decides whether each action is safe and only asks you when it's unsure.\n` +
+    `You can switch it on or off at any time, also while Claude is working.\n` +
+    `Off: back to this workspace's setting (${MODE_NAMES[this.baseMode()] ?? this.baseMode()}).\nNow: ${MODE_NAMES[this.agent.mode()] ?? this.agent.mode()}`);
+  /** The workspace's own Approvals setting, used when Auto is switched off ('Ask first' if the workspace itself is set to Auto). */
+  baseMode = computed<PermissionMode>(() => {
+    const m = this.current()?.permissionMode;
+    return m && m !== 'auto' ? m : 'default';
+  });
+  toggleAuto() {
+    this.agent.setMode(this.autoOn() ? this.baseMode() : 'auto');
+  }
+  agoText = (ms: number) => ago(ms, this.agent.now());
+  /** A folder couldn't be listed (e.g. not a git repo). */
+  filesProblem = computed(() => this.agent.fileStatus()?.roots.some((r) => r.error) ?? false);
+  filesTooltip = computed(() => {
+    const s = this.agent.fileStatus();
+    if (!s) return '';
+    const lines = s.roots.map((r) => `${r.label} (${r.alias}): ${r.error ?? r.count.toLocaleString() + (r.count === 1 ? ' file' : ' files')}`);
+    const when = s.builtAt ? `Updated ${ago(s.builtAt, this.agent.now())} (took ${s.buildMs} ms).` : 'Listing files…';
+    return `Files you can mention with @\n${lines.join('\n')}\n${when}\nClick to refresh: picks up files created outside RinAgent.`;
+  });
+  isDesktop = !!desktop;
+  emoji = COLOR_EMOJI;
+  /** Stripe colour of the open workspace/task (none if it has no colour). */
+  wsColor = computed(() => { const c = this.current()?.color; return c ? COLOR_HEX[c] : ''; });
+  serverProblem = signal('');
+  panel = signal<'changes' | 'history' | 'help' | null>(null);
+  dirtyCount = computed(() => this.agent.roots().reduce((n, r) => n + (r.dirty || 0), 0));
+  isOpen = isOpen;
+
+  /** File a tool works on, as a full path (Claude Code passes absolute paths). */
+  fileOf(input: any): string | undefined {
+    const f = input?.file_path ?? input?.notebook_path;
+    return typeof f === 'string' && f ? f : undefined;
+  }
+  openTool(e: Extract<Entry, { kind: 'tool' }>) {
+    const file = this.fileOf(e.input);
+    if (file) this.opener.open(file, firstChangedLine(e.diff?.patch ?? this.proposed(e.input) ?? undefined));
+  }
+  nameOf = (p: string) => p.split('/').pop() ?? p;
+  mark = (s: TurnFile['status']) => (s === 'added' ? '+' : s === 'deleted' ? '−' : '~');
+  names = (fs: TurnFile[]) => fs.map((f) => this.nameOf(f.path)).join(', ');
+  failedText = (fs: (TurnFile & { error: string })[]) => fs.map((f) => `${this.nameOf(f.path)} (${f.error})`).join(', ');
+  imgUrl = (i: PromptImage) => imageUrl(i);
+  toggleFocus(ev: Event) { ev.preventDefault(); this.theme.focus.update((f) => !f); }
+  /** The picture in the conversation shown full size (its data), or '' for none. */
+  bigShot = signal('');
+
+  /**
+   * What the conversation shows: each run of two or more finished tool steps (plus their answered approval cards)
+   * is folded into one line, e.g. "Edited 3 files, ran 2 commands". Steps still running, approvals waiting for you,
+   * plans and questions always stay visible.
+   */
+  view = computed(() => {
+    const list = this.agent.entries();
+    const busy = this.agent.busy();
+    const out: { key: string; entry?: Entry; group?: FoldGroup }[] = [];
+    const isStep = (e: Entry) => e.kind === 'tool' || (e.kind === 'permission' && !!e.answered && e.toolName !== 'ExitPlanMode');
+    for (let i = 0; i < list.length; ) {
+      if (!isStep(list[i])) { out.push({ key: 'e' + i, entry: list[i] }); i++; continue; }
+      let j = i;
+      while (j < list.length && isStep(list[j])) j++;
+      const run = list.slice(i, j);
+      const tools = run.filter((e): e is Extract<Entry, { kind: 'tool' }> => e.kind === 'tool');
+      const live = busy && j === list.length; // the steps Claude is doing right now
+      if (tools.length >= 2 && !live && tools.every((t) => t.result !== undefined)) {
+        out.push({ key: 'g' + tools[0].id, group: { entries: run, ...summarizeSteps(tools) } });
+      } else run.forEach((e, k) => out.push({ key: 'e' + (i + k), entry: e }));
+      i = j;
+    }
+    return out;
+  });
+  expanded = signal(new Set<string>());
+  toggleFold(key: string) {
+    this.expanded.update((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
+  }
+
+  /** 42_310 → "42k", 1_000_000 → "1M". */
+  tokens(n: number | undefined) {
+    if (n === undefined) return '?';
+    if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`;
+    if (n >= 1000) return `${Math.round(n / 1000)}k`;
+    return String(n);
+  }
+
+  /**
+   * The context meter: how big the conversation is, measured against the point where it gets compacted
+   * (RinAgent's auto-compact setting, or Claude Code's own near-full point when that's off).
+   */
+  ctx = computed(() => {
+    const c = this.agent.context();
+    if (!c || c.used === undefined) return null;
+    const used = c.used;
+    const mine = c.autoCompactAt > 0;
+    const limit = (mine ? c.autoCompactAt : c.claudeAutoAt ?? c.max) || 200_000;
+    const ratio = used / limit;
+    const n = (x: number) => x.toLocaleString();
+    const title =
+      `This conversation is ${n(used)} tokens${c.max ? ` (the model allows ${n(c.max)})` : ''}. Claude Code sends all of it with every message, ` +
+      `so the bigger it gets, the more each message costs, even a short one.\n` +
+      (mine
+        ? `Auto-compact: after a reply that takes it past ${n(c.autoCompactAt)} tokens, RinAgent compacts it (change this in the theme menu).`
+        : `RinAgent's auto-compact is off. Claude Code compacts on its own${c.claudeAutoAt ? ` at about ${n(c.claudeAutoAt)} tokens` : ' when it is nearly full'}.`) +
+      `\nCompact now: Claude writes a summary and the conversation continues from it.`;
+    return { used, limit, pct: Math.min(100, Math.round(ratio * 100)), level: ratio >= 1 ? 'over' : ratio >= 0.75 ? 'warn' : 'ok', title };
+  });
+
+  /** Tooltip for the cost on a Done line: what the numbers are, and the turn's tokens. */
+  costTitle(e: Extract<Entry, { kind: 'done' }>) {
+    const n = (x: number) => x.toLocaleString();
+    const t = e.tokens;
+    return 'Claude Code\'s estimate at API prices, not a bill (on a Pro/Max plan it counts toward your usage limits instead).' +
+      (t ? `\nThis reply: ${n(t.input)} input, ${n(t.cacheWrite)} written to cache, ${n(t.cacheRead)} read from cache, ${n(t.output)} output tokens.` +
+        (t.cacheWrite > t.cacheRead ? '\nMostly cache writes: normal for the first message in a session, or after 5+ minutes idle.' : '') : '') +
+      (e.costUsd === undefined ? '\nThis reply\'s own cost isn\'t known: the conversation was resumed, and the total includes earlier replies.' : '');
+  }
+
+  /** Whether a file a turn touched is on disk now (so it can be opened). */
+  /** This file's change from the turn is currently undone (files skipped by Undo keep Claude's version). */
+  isUndone = (e: Extract<Entry, { kind: 'turn' }>, f: TurnFile) =>
+    !!e.undone && !!e.result?.restored.some((r) => r.alias === f.alias && r.path === f.path);
+  existsNow = (f: TurnFile, undone?: boolean) => (undone ? f.status !== 'added' : f.status !== 'deleted');
+  openTurnFile(f: TurnFile) {
+    const root = this.agent.roots().find((r) => r.alias === f.alias);
+    if (root) this.opener.open(joinPath(root.path, f.path));
+  }
+
+  /**
+   * Approval cards from the keyboard: A = allow, Shift+A = the first "always allow" choice, D = deny
+   * (on a plan: A = approve, D = keep planning). The message box is disabled while Claude works, so these
+   * don't clash with typing; they're ignored inside other text fields, while a panel or dialog is open,
+   * and for a moment after a card appears, so a key pressed just then doesn't answer it by accident.
+   */
+  onKey(ev: KeyboardEvent) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
+    const key = ev.key.toLowerCase();
+    if (key !== 'a' && key !== 'd') return;
+    const t = ev.target as HTMLElement | null;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if ((this.panel() && this.theme.dock() !== 'dock') || this.editing() !== null || this.creatingTask()) return;
+    const card = [...this.agent.entries()].reverse()
+      .find((x): x is Extract<Entry, { kind: 'permission' }> => x.kind === 'permission' && !x.answered);
+    if (!card || Date.now() - (card.shownAt ?? 0) < 400) return;
+    ev.preventDefault();
+    if (key === 'd') this.agent.answer(card, false);
+    else if (ev.shiftKey && card.toolName !== 'ExitPlanMode') {
+      const first = card.always?.[0];
+      if (first) this.agent.answer(card, true, first);
+    } else if (!ev.shiftKey) this.agent.answer(card, true);
+  }
+  /** Diff of a change Claude wants to make (Edit / MultiEdit / Write), for approval cards. */
+  proposed = proposedPatch;
+  current = computed(() => this.workspaces().find((w) => w.id === this.workspaceId()));
+  /** Main workspaces, each followed by its tasks. */
+  ordered = computed(() => {
+    const all = this.workspaces();
+    const out: Workspace[] = [];
+    for (const w of all.filter((x) => !x.task)) out.push(w, ...all.filter((t) => t.task?.parentId === w.id));
+    return [...out, ...all.filter((t) => t.task && !all.some((w) => w.id === t.task!.parentId))]; // orphans last
+  });
+
+  /** Title + icon of the browser tab: Working / Needs you / Done … */
+  tabState = setupTabStatus(computed(() => {
+    const w = this.current();
+    return w ? (w.task ? w.task.name : w.name) : '';
+  }));
+
+  /** Empty conversation: a greeting (in the member's manner with the voice on) over a faint pattern of her motif. */
+  greeting = computed(() => GREETING[(this.theme.persona() || 'normal') as keyof typeof GREETING]);
+  motifBg = computed(() => motif(this.theme.id(), this.theme.current().colors.accent));
+
+  /** 25:00 (1 AM): a pill in the header, and once a night a line from the member when the voice is on. */
+  twentyFive = computed(() => { this.agent.now(); return isTwentyFive(); });
+  twentyFiveLine = computed(() => TWENTY_FIVE[(this.theme.persona() || 'normal') as keyof typeof TWENTY_FIVE]);
+  private nightDismissed = signal(readNightKey());
+  nightNote = computed(() => {
+    if (!this.twentyFive() || !this.theme.persona() || this.nightDismissed() === nightKey()) return '';
+    return `${this.theme.current().emoji} ${this.twentyFiveLine()}`;
+  });
+  dismissNight() {
+    try { localStorage.setItem('rinagent.25', nightKey()); } catch { /* ignore */ }
+    this.nightDismissed.set(nightKey());
+  }
+
+  /** Footer while Claude works, readable even when you've scrolled up: "🎨 Ena is sketching · 14s". */
+  footerStatus = computed(() => {
+    const w = this.working();
+    const id = this.theme.persona();
+    const who = id ? `${this.theme.current().emoji} ${this.theme.current().name}` : 'Claude';
+    return `${who} is ${STATUS_VERB[(id || 'normal') as keyof typeof STATUS_VERB]}${w.time ? ` · ${w.time}` : ''}`;
+  });
+
+  /** The "✻ Working…" line: a phrase that changes every few seconds (in the voice's manner when it's on), and the time so far. */
+  private busyTick = signal(0);
+  private busySince = 0;
+  /** This run's shuffled phrase order, per list length (so a voice change mid-run still never repeats back to back). */
+  private phraseOrders = new Map<number, number[]>();
+  working = computed(() => {
+    const secs = this.busyTick();
+    const list = WORKING_PHRASES[(this.theme.persona() || 'normal') as keyof typeof WORKING_PHRASES];
+    const step = Math.floor((secs * 1000) / PHRASE_EVERY_MS);
+    let order = this.phraseOrders.get(list.length);
+    if (!order) this.phraseOrders.set(list.length, (order = shuffle([...list.keys()])));
+    const i = order[step % order.length];
+    return { phrase: withEllipsis(list[i]), time: secs >= 3 ? elapsed(secs) : '' };
+  });
+
+  constructor() {
+    // While Claude works: count seconds, and shuffle the phrases once per run so each run feels different.
+    effect((onCleanup) => {
+      if (!this.agent.busy()) return;
+      this.busySince = Date.now();
+      this.phraseOrders = new Map();
+      this.busyTick.set(0);
+      const timer = setInterval(() => this.busyTick.set(Math.floor((Date.now() - this.busySince) / 1000)), 1000);
+      onCleanup(() => clearInterval(timer));
+    });
+    this.checkServer();
+    this.reload(localStorage.getItem('rinagent.workspace'));
+    // keep the transcript scrolled to the bottom
+    effect(() => {
+      this.agent.entries();
+      setTimeout(() => { const el = this.scroller?.nativeElement; if (el) el.scrollTop = el.scrollHeight; });
+    });
+  }
+
+  private reload(preferId?: string | null) {
+    this.agent.workspaces().subscribe((list) => {
+      this.workspaces.set(list);
+      const pick = list.find((w) => w.id === preferId) ?? list[0];
+      if (pick) this.open(pick.id);
+      else { this.workspaceId.set(''); this.editing.set(''); } // first run: ask for folders
+    });
+  }
+
+  /** Warns when the page is newer than the server it's talking to (an old RinAgent still running). */
+  private checkServer() {
+    this.agent.info().subscribe({
+      next: (i) => this.serverProblem.set(
+        i.version === API_VERSION ? ''
+          : i.version < API_VERSION
+            ? `The RinAgent server that's running is older (v${i.version}) than this page (v${API_VERSION}), so some features will show errors.`
+            : `This page is older than the RinAgent server. Reload the page.`),
+      error: () => this.serverProblem.set(
+        `The RinAgent server that's running is out of date, so some features (Changes, History, Help) will show 404 errors.`),
+    });
+  }
+
+  reloadPage() { location.reload(); }
+
+  resume(sessionId: string) {
+    this.panel.set(null);
+    this.agent.resume(sessionId);
+  }
+
+  taskClosed(id: string | null) {
+    this.creatingTask.set(false);
+    if (id) this.reload(id);
+  }
+
+  editorClosed(result: string | null) {
+    this.editing.set(null);
+    if (result === null) return; // cancelled
+    this.reload(result || null); // saved → reopen it (picks up new folders); deleted → first remaining
+  }
+
+  open(id: string) {
+    this.workspaceId.set(id);
+    localStorage.setItem('rinagent.workspace', id);
+    this.agent.open(id);
+  }
+}
+
+interface FoldGroup { entries: Entry[]; summary: string; added: number; removed: number; failed: number }
+
+/** "Edited 3 files, ran 2 commands, read 4 files" for a run of tool steps. */
+function summarizeSteps(tools: Extract<Entry, { kind: 'tool' }>[]): Omit<FoldGroup, 'entries'> {
+  const files = (names: string[]) =>
+    new Set(tools.filter((t) => names.includes(t.name)).map((t) => t.input?.file_path ?? t.input?.notebook_path ?? t.id)).size;
+  const count = (names: string[]) => tools.filter((t) => names.includes(t.name)).length;
+  const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const parts: string[] = [];
+  const edited = files(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+  if (edited) parts.push(`edited ${plural(edited, 'file')}`);
+  const ran = count(['Bash', 'BashOutput', 'PowerShell']);
+  if (ran) parts.push(`ran ${plural(ran, 'command')}`);
+  const read = files(['Read']);
+  if (read) parts.push(`read ${plural(read, 'file')}`);
+  const searched = count(['Grep', 'Glob', 'LS']);
+  if (searched) parts.push(searched === 1 ? 'searched once' : `searched ${searched} times`);
+  const web = count(['WebFetch', 'WebSearch']);
+  if (web) parts.push(`looked up ${plural(web, 'page')}`);
+  const agents = count(['Task', 'Agent']);
+  if (agents) parts.push(`ran ${plural(agents, 'helper agent')}`);
+  const known = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash', 'BashOutput', 'PowerShell', 'Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'Task', 'Agent'];
+  const other = tools.filter((t) => !known.includes(t.name));
+  if (other.length) parts.push(`${plural(other.length, 'other step')} (${[...new Set(other.map((t) => t.name))].join(', ')})`);
+  const s = parts.join(', ');
+  return {
+    summary: s.charAt(0).toUpperCase() + s.slice(1),
+    added: tools.reduce((n, t) => n + (t.diff?.added ?? 0), 0),
+    removed: tools.reduce((n, t) => n + (t.diff?.removed ?? 0), 0),
+    failed: tools.filter((t) => t.isError).length,
+  };
+}
+
+/** A shuffled copy (Fisher–Yates). */
+function shuffle<T>(a: T[]): T[] {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** Which night it is, for "show the 25:00 line once a night" (the local date). */
+function nightKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+function readNightKey() {
+  try { return localStorage.getItem('rinagent.25') ?? ''; } catch { return ''; }
+}
