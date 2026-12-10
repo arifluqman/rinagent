@@ -15,6 +15,7 @@ import { API_VERSION } from "./version.js";
 import { listFolders } from "./folders.js";
 import { createTask, removeTaskWorktrees } from "./tasks.js";
 import { findEditors, insideRoots, openInEditor } from "./editors.js";
+import { isPersona, voiceTokens } from "./persona.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
@@ -156,6 +157,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     res.json(await rootStatus(ws));
   });
 
+  // Size of "Claude's voice" instructions per level, for the hint in the theme menu.
+  app.get("/api/voice/:id/tokens", (req, res) => {
+    if (!isPersona(req.params.id)) return void res.status(404).json({ error: "unknown voice" });
+    res.json(voiceTokens(req.params.id));
+  });
+
   // "Open in editor" for Visual Studio and WebStorm (VS Code-style editors open from the page with a link instead).
   app.get("/api/editors", async (_req, res) => {
     const found = await findEditors();
@@ -215,8 +222,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
   // ---------- WebSocket: one agent session per connection ----------
   type ClientMsg =
-    | { type: "open"; workspaceId: string; autoCompactAt?: number; persona?: string }
-    | { type: "prompt"; text: string; images?: unknown; persona?: string }
+    | { type: "open"; workspaceId: string; autoCompactAt?: number; persona?: string; voiceLevel?: string }
+    | { type: "prompt"; text: string; images?: unknown; persona?: string; voiceLevel?: string }
     | { type: "permission"; id: string; allow: boolean; always?: number }
     | { type: "interrupt" }
     | { type: "new" }
@@ -225,7 +232,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     | { type: "undo"; turn: string; redo?: boolean }
     | { type: "compact" }
     | { type: "autocompact"; tokens: number }
-    | { type: "persona"; persona?: string }
+    | { type: "persona"; persona?: string; voiceLevel?: string }
     | ({ type: "answer"; id: string } & QuestionReply);
 
   const server = http.createServer(app);
@@ -262,7 +269,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           session = new AgentSession(ws, send, opts.claudeExecutable);
           session.announceMode();
           if (typeof msg.autoCompactAt === "number") session.setAutoCompact(msg.autoCompactAt);
-          session.setPersona(msg.persona);
+          session.setPersona(msg.persona, msg.voiceLevel);
           stopWatchers = await Promise.all(ws.roots.map((r) => watchRepo(r.path, pushStatus)));
           await pushStatus();
           break;
@@ -273,7 +280,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           if (typeof images === "string") return send({ type: "error", message: images });
           const raw = typeof msg.text === "string" ? msg.text : "";
           if (!raw.trim() && !images.length) break;
-          if ("persona" in msg) session.setPersona(msg.persona);
+          if ("persona" in msg) session.setPersona(msg.persona, msg.voiceLevel);
           const { text } = await expandMentions(raw, indexes.get(ws.id)!);
           send({ type: "user", text: raw, ...(images.length ? { images } : {}) });
           await session.prompt(text, images);
@@ -304,7 +311,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           await session?.compact("manual");
           break;
         case "persona":
-          session?.setPersona(msg.persona);
+          session?.setPersona(msg.persona, msg.voiceLevel);
           break;
         case "autocompact":
           session?.setAutoCompact(Number(msg.tokens));

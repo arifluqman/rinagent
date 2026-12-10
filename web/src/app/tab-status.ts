@@ -63,7 +63,7 @@ export function setupTabStatus(workspaceLabel: Signal<string>): Signal<TabState>
     // Desktop app: same status on the taskbar icon, plus Windows notifications when you're elsewhere.
     const c = theme.current().colors;
     // With Claude's voice on, the notification titles are in the member's manner (the text underneath stays factual).
-    const id = theme.persona() as keyof typeof NOTIFY | '';
+    const id = theme.flair() as keyof typeof NOTIFY | '';
     const voice = id ? { emoji: theme.current().emoji, ...NOTIFY[id] } : undefined;
     desktop?.setStatus({ state: s, label: label || 'RinAgent', colors: { accent: c.accent, yellow: c.yellow, green: c.green, red: c.red, muted: c.muted, bg: c.bg }, voice });
   });

@@ -13,6 +13,10 @@ const DOCK_KEY = 'rinagent.panels.dock';
 const DOCK_W_KEY = 'rinagent.panels.width';
 const FOCUS_KEY = 'rinagent.focus';
 const VOICE_KEY = 'rinagent.voice';
+const VOICE_LEVEL_KEY = 'rinagent.voice.level';
+
+/** How strong Claude's voice is. */
+export type VoiceLevel = 'light' | 'normal' | 'strong';
 
 /** Auto-compact choices, in tokens ('0' = off: only Claude Code's own, near-full auto-compact). */
 export const AUTO_COMPACT_CHOICES = ['100000', '200000', '400000', '0'] as const;
@@ -81,6 +85,13 @@ export class ThemeService {
   readonly voice = signal<'normal' | 'theme'>(read(VOICE_KEY, ['normal', 'theme'] as const, 'normal'));
   /** The character Claude speaks as right now (the theme's id), or '' for none. */
   readonly persona = computed(() => (this.voice() === 'theme' ? this.id() : ''));
+  /** Light: one in-character line per reply. Normal: noticeable throughout. Strong: fully in character. */
+  readonly voiceLevel = signal<VoiceLevel>(read(VOICE_LEVEL_KEY, ['light', 'normal', 'strong'] as const, 'normal'));
+  /**
+   * The voice's extras around the conversation (rotating "Working…" phrases, reactions, footer status, notification
+   * titles): on at Normal and Strong; Light keeps them calm.
+   */
+  readonly flair = computed(() => (this.voiceLevel() === 'light' ? '' : this.persona()));
 
 
   constructor() {
@@ -96,6 +107,7 @@ export class ThemeService {
     effect(() => write(DOCK_W_KEY, String(Math.round(this.dockWidth()))));
     effect(() => write(FOCUS_KEY, this.focus() ? 'on' : 'off'));
     effect(() => write(VOICE_KEY, this.voice()));
+    effect(() => write(VOICE_LEVEL_KEY, this.voiceLevel()));
   }
 
   /** Switch theme with a short crossfade. */

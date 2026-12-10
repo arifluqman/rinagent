@@ -72,7 +72,8 @@ export class AgentService {
     // "Claude's voice" → server (takes effect from the next message).
     effect(() => {
       const persona = this.theme.persona();
-      untracked(() => this.send({ type: 'persona', persona }));
+      const voiceLevel = this.theme.voiceLevel();
+      untracked(() => this.send({ type: 'persona', persona, voiceLevel }));
     });
   }
 
@@ -103,7 +104,7 @@ export class AgentService {
 
   /** Adds a reaction line if Claude's voice is on (never while replaying History). */
   private react(kind: ReactionKind) {
-    const id = this.theme.persona();
+    const id = this.theme.flair();
     if (!id || this.replaying) return;
     this.push({ kind: 'reaction', text: REACTIONS[id as keyof typeof REACTIONS][kind], emoji: this.theme.current().emoji });
   }
@@ -203,7 +204,7 @@ export class AgentService {
     this.sock = sock;
     sock.onopen = () => this.zone.run(() => {
       this.connected.set(true);
-      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.theme.autoCompactTokens(), persona: this.theme.persona() }));
+      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.theme.autoCompactTokens(), persona: this.theme.persona(), voiceLevel: this.theme.voiceLevel() }));
     });
     sock.onclose = () => this.zone.run(() => {
       if (this.sock === sock) { this.connected.set(false); this.busy.set(false); }
@@ -213,7 +214,7 @@ export class AgentService {
 
   prompt(msg: { text: string; images?: PromptImage[] }) {
     // The voice goes with every message, so a change made just before sending always applies to it.
-    this.send({ type: 'prompt', text: msg.text, persona: this.theme.persona(), ...(msg.images?.length ? { images: msg.images } : {}) });
+    this.send({ type: 'prompt', text: msg.text, persona: this.theme.persona(), voiceLevel: this.theme.voiceLevel(), ...(msg.images?.length ? { images: msg.images } : {}) });
   }
   /** Switch permission mode; works while Claude is working too. */
   setMode(mode: PermissionMode) {

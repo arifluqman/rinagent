@@ -784,7 +784,7 @@ export class AppComponent {
   /** Footer while Claude works, readable even when you've scrolled up: "🎨 Ena is sketching · 14s". */
   footerStatus = computed(() => {
     const w = this.working();
-    const id = this.theme.persona();
+    const id = this.theme.flair();
     const who = id ? `${this.theme.current().emoji} ${this.theme.current().name}` : 'Claude';
     return `${who} is ${STATUS_VERB[(id || 'normal') as keyof typeof STATUS_VERB]}${w.time ? ` · ${w.time}` : ''}`;
   });
@@ -796,7 +796,7 @@ export class AppComponent {
   private phraseOrders = new Map<number, number[]>();
   working = computed(() => {
     const secs = this.busyTick();
-    const list = WORKING_PHRASES[(this.theme.persona() || 'normal') as keyof typeof WORKING_PHRASES];
+    const list = WORKING_PHRASES[(this.theme.flair() || 'normal') as keyof typeof WORKING_PHRASES];
     const step = Math.floor((secs * 1000) / PHRASE_EVERY_MS);
     let order = this.phraseOrders.get(list.length);
     if (!order) this.phraseOrders.set(list.length, (order = shuffle([...list.keys()])));

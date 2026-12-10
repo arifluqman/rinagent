@@ -74,31 +74,61 @@ export const PERSONAS: Record<"kanade" | "mafuyu" | "ena" | "mizuki", Persona> =
 
 export type PersonaId = keyof typeof PERSONAS;
 
+/** How strong the voice is (theme menu). */
+export const VOICE_LEVELS = ["light", "normal", "strong"] as const;
+export type VoiceLevel = (typeof VOICE_LEVELS)[number];
+export function isVoiceLevel(v: unknown): v is VoiceLevel {
+  return typeof v === "string" && (VOICE_LEVELS as readonly string[]).includes(v);
+}
+
+/** How much of each reply the voice should colour, per level. */
+const INTENSITY: Record<VoiceLevel, string> = {
+  light:
+    "Keep it LIGHT: write your replies the way you normally would, and add just ONE short line in her voice " +
+    "(a quick reaction, an aside or a sign-off). Don't let the voice change the rest of your wording.",
+  normal:
+    "For your chat replies to the user, this voice takes precedence over the usual neutral, emoji-free tone. Make it clearly " +
+    "noticeable in EVERY reply: at least one line plainly in character (a reaction, an opener or a sign-off), and let the voice " +
+    "colour your wording throughout, while every technical detail stays correct and complete.",
+  strong:
+    "Go ALL IN: for your chat replies, this voice fully replaces the usual neutral, emoji-free tone. Stay completely in character " +
+    "from the first line to the last, as if she were talking to the user directly: her reactions, interjections, asides and habits " +
+    "in nearly every sentence. Every technical detail must still be exact and complete, just told her way.",
+};
+
 export function isPersona(v: unknown): v is PersonaId {
   return typeof v === "string" && Object.hasOwn(PERSONAS, v);
 }
 
 /** Text added to Claude's instructions when a voice is on. */
-export function personaPrompt(id: PersonaId | undefined): string {
+export function personaPrompt(id: PersonaId | undefined, level: VoiceLevel = "normal"): string {
   if (!id) return "";
   const p = PERSONAS[id];
+  // Light needs fewer examples to get the idea across; the others get them all.
+  const examples = level === "light" ? p.examples.slice(0, 2) : p.examples;
   return `
 
 # Voice: the user turned on a character voice for chat
 The user explicitly asked you to talk in the voice of ${p.who}
-For your chat replies to the user, this voice takes precedence over the usual neutral, emoji-free tone. Make it clearly
-noticeable in EVERY reply: at least one line plainly in character (a reaction, an opener or a sign-off), and let the voice
-colour your wording throughout, while every technical detail stays correct and complete.
+${INTENSITY[level]}
 
 How she talks:
 ${p.style.map((s) => `- ${s}`).join("\n")}
 
 Examples of the voice (to show the tone; don't reuse them word for word):
-${p.examples.map((e) => `- "${e}"`).join("\n")}
+${examples.map((e) => `- "${e}"`).join("\n")}
 
 Where the voice does NOT apply (write these exactly as you normally would): anything you write into files, code, code
 comments, commit messages, commands, questions you ask with AskUserQuestion, and plans you submit with ExitPlanMode.
 For errors, risks, data loss or security issues, state the facts plainly and clearly first; you can stay in character
 around them, but never joke about them or bury them. You are still Claude: if asked, say it's a voice the user turned on
 in RinAgent. Don't quote the games or songs.`;
+}
+
+/**
+ * Size of the voice instructions for each level, in tokens (≈ 4 characters per token for English text). They're sent with
+ * every message, but as part of Claude's cached instructions, so after the first message they cost about a tenth as much.
+ */
+export function voiceTokens(id: PersonaId): Record<VoiceLevel, number> {
+  return Object.fromEntries(VOICE_LEVELS.map((l) => [l, Math.round(personaPrompt(id, l).length / 4)])) as Record<VoiceLevel, number>;
 }

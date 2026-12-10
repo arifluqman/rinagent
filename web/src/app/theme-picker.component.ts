@@ -3,6 +3,8 @@ import { ThemeService } from './theme.service';
 import { Theme } from './themes';
 import { EDITORS, editorName } from './editor';
 import { AgentService } from './agent.service';
+import { HttpClient } from '@angular/common/http';
+import type { VoiceLevel } from './theme.service';
 
 /** Header button + menu for choosing one of the four Nightcord themes. Each option previews code in its own colours. */
 @Component({
@@ -26,12 +28,24 @@ import { AgentService } from './agent.service';
             <span>Claude's voice</span>
             <div class="seg" role="radiogroup" aria-label="Claude's voice">
               <button role="radio" [attr.aria-checked]="theme.voice() === 'normal'" [class.on]="theme.voice() === 'normal'" (click)="theme.voice.set('normal')"
-                title="Claude talks as usual">Normal</button>
+                title="Claude talks as usual">Off</button>
               <button role="radio" [attr.aria-checked]="theme.voice() === 'theme'" [class.on]="theme.voice() === 'theme'" (click)="theme.voice.set('theme')"
                 title="Just for fun: Claude chats in the manner of your theme's member. Code, files and warnings stay normal. Starts with your next message.">
                 Like {{ theme.current().name }} {{ theme.current().emoji }}</button>
             </div>
           </div>
+          @if (theme.voice() === 'theme') {
+            <div class="setting">
+              <span>Strength</span>
+              <div class="seg" role="radiogroup" aria-label="How strong Claude's voice is">
+                @for (l of levels; track l.id) {
+                  <button role="radio" [attr.aria-checked]="theme.voiceLevel() === l.id" [class.on]="theme.voiceLevel() === l.id"
+                    (click)="theme.voiceLevel.set(l.id)" [title]="l.about + ' ' + costText(l.id)">{{ l.name }}</button>
+                }
+              </div>
+            </div>
+            <p class="cost-hint" role="status">{{ levelAbout() }} <span>{{ costText(theme.voiceLevel()) }}</span></p>
+          }
           <div class="setting">
             <span>Open files in</span>
             <select class="ed" aria-label="Editor that Open buttons use" [value]="theme.editor()"
@@ -99,6 +113,8 @@ import { AgentService } from './agent.service';
     .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
     .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
     .ed { font-size: 12.5px; padding: 3px 6px; }
+    .cost-hint { margin: -2px 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--muted); white-space: normal; }
+    .cost-hint span { display: block; margin-top: 2px; opacity: .9; }
     .setting.sub { font-size: 12px; margin-top: -4px; }
     .setting.sub .muted { flex: 1; white-space: normal; }
     .forget { font-size: 11.5px; padding: 1px 8px; }
@@ -130,6 +146,29 @@ import { AgentService } from './agent.service';
 })
 export class ThemePickerComponent {
   editors = EDITORS;
+
+  /** Voice strength: what each level does, and a rough idea of the tokens it adds. */
+  levels: { id: VoiceLevel; name: string; about: string; replyExtra: string }[] = [
+    { id: 'light', name: 'Light', about: 'One short in-character line per reply; the rest reads normally. Working phrases, reactions and notifications stay plain.', replyExtra: '10–20' },
+    { id: 'normal', name: 'Normal', about: 'Noticeable throughout each reply, with the extras (working phrases, reactions, notifications) on.', replyExtra: '30–60' },
+    { id: 'strong', name: 'Strong', about: 'Fully in character from the first line to the last. Fun, but wordier over a long day.', replyExtra: '80–150' },
+  ];
+  levelAbout = computed(() => this.levels.find((l) => l.id === this.theme.voiceLevel())!.about);
+  /** Exact size of the voice instructions per level (from the server), for the current member. */
+  private voiceSize = signal<Partial<Record<VoiceLevel, number>>>({});
+  private http = inject(HttpClient);
+  private sizeFor = '';
+  costText(level: VoiceLevel) {
+    const id = this.theme.id();
+    if (this.sizeFor !== id) {
+      this.sizeFor = id;
+      this.http.get<Record<VoiceLevel, number>>(`/api/voice/${id}/tokens`).subscribe({ next: (s) => this.voiceSize.set(s), error: () => this.voiceSize.set({}) });
+    }
+    const n = this.voiceSize()[level];
+    const extra = this.levels.find((l) => l.id === level)!.replyExtra;
+    return `Adds ${n ? `~${n}` : 'about 500'} tokens of instructions to each message (cached, so after the first one they cost about a tenth), ` +
+      `and replies run roughly ${extra} tokens longer (an estimate: it depends on the task).`;
+  }
   /** "Frontend → WebStorm" for each repo with a remembered editor (only repos in the open workspace are named). */
   repoChoices = computed(() => {
     const roots = this.agent.roots();

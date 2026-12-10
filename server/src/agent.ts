@@ -14,7 +14,7 @@ import { extraRoots, primaryRoot, type Workspace } from "./config.js";
 import { editDiffHooks, type FileDiffEvent } from "./diffs.js";
 import { findRecentPlan, planDirectories } from "./plans.js";
 import { changedBetween, restore, snapshot, type ChangedFile } from "./snapshots.js";
-import { isPersona, personaPrompt, type PersonaId } from "./persona.js";
+import { isPersona, isVoiceLevel, personaPrompt, type PersonaId, type VoiceLevel } from "./persona.js";
 
 /** Events sent from server → browser. Kept small and UI-friendly instead of forwarding raw SDK messages. */
 export type AgentEvent =
@@ -193,6 +193,7 @@ export class AgentSession {
   private reported = false;
   /** "Claude's voice" (theme menu): which character's tone to chat in, if any. */
   private persona?: PersonaId;
+  private voiceLevel: VoiceLevel = "normal";
   /** The voice changed while Claude was working: restart Claude Code (same conversation) once the turn ends. */
   private personaChanged = false;
   /** Snapshots taken as the current turn started (repo alias → tree), for "Undo this turn". */
@@ -239,10 +240,12 @@ export class AgentSession {
    * Turns "Claude's voice" on (a theme id) or off (anything else). Claude's instructions are fixed while Claude Code runs,
    * so the running process is closed; the next message resumes the same conversation with the new instructions.
    */
-  setPersona(id: unknown) {
+  setPersona(id: unknown, level?: unknown) {
     const next = isPersona(id) ? id : undefined;
-    if (next === this.persona) return;
+    const nextLevel = isVoiceLevel(level) ? level : this.voiceLevel;
+    if (next === this.persona && (nextLevel === this.voiceLevel || !next)) { this.voiceLevel = nextLevel; return; }
     this.persona = next;
+    this.voiceLevel = nextLevel;
     if (this.turn) this.personaChanged = true;
     else this.closeSession();
   }
@@ -442,7 +445,7 @@ export class AgentSession {
             `This task spans several repositories:\n${rootList}\nWhen a change touches an API contract, update both sides.${taskNote}` +
             // The approval card shows the `plan` argument; without it the card would have nothing to show.
             `\nWhen you call ExitPlanMode, always pass the whole plan, in Markdown, as the \`plan\` argument (even if you also wrote it to a plan file), so the user can read it on the approval card.` +
-            personaPrompt(this.persona),
+            personaPrompt(this.persona, this.voiceLevel),
         },
         includePartialMessages: true, // stream text as it's written
         ...(this.claudeExecutable ? { pathToClaudeCodeExecutable: this.claudeExecutable } : {}),
