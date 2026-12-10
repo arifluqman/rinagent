@@ -335,7 +335,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         </span>
       }
       @if (agent.modeNote()) {
-        <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.modeNote.set('')" aria-label="Dismiss">✕</button></div>
+        <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss">✕</button></div>
       }
       <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" />
       @if (ctx(); as c) {
