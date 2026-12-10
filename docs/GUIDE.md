@@ -12,6 +12,8 @@ You type what you want, Claude reads and edits the code, and you approve each ch
 5. [Point Claude at a file with @](#5-point-claude-at-a-file-with-)
 6. [Approve changes, answer questions](#6-approve-changes-answer-questions)
 7. [Review what changed](#7-review-what-changed)
+   - [Commit from RinAgent](#commit-from-rinagent)
+   - [See recent commits](#see-recent-commits)
 8. [Work on a task in its own branch](#8-work-on-a-task-in-its-own-branch)
    - [Several workspaces at once (tabs)](#several-workspaces-at-once-tabs)
 9. [Continue an earlier conversation](#9-continue-an-earlier-conversation)
@@ -234,8 +236,9 @@ RinAgent shows that file's contents and its location under the plan.)
 Code is coloured for its language (C#, TypeScript, HTML, CSS/SCSS, SQL, JSON, PowerShell and more), in diffs and in Claude's replies.
 Click the card header to fold it away.
 
-**For the full picture**, click **Changes** at the top (the number shows how many files are changed). You get every
-uncommitted change in every folder, file by file. Click a file to open its diff, and **↻ Refresh** to update.
+**For the full picture**, click **Changes** at the top (the number shows how many files are changed). Its **Uncommitted**
+view has every uncommitted change in every folder, file by file. Click a file to open its diff, and **↻ Refresh** to update.
+The **Commits** view next to it lists recent commits (see below).
 
 Files are listed by name only. Hover over one to see its full path, or click **Full paths** to show the folders
 for every file (click **File names** to go back; RinAgent remembers your choice). If two changed files share a name,
@@ -283,8 +286,49 @@ Click **↷ Redo**. With your next message, Claude is told which files were put 
 It works in any folder that's a git repository, and doesn't stage, commit or stash anything. It also works after you
 **Stop** Claude halfway, which makes it handy for trying Auto mode. Undo is available until RinAgent is restarted.
 
-> RinAgent **never commits for you** unless you ask Claude to. Review in *Changes*, then commit the way you normally do
-> (VS Code, Visual Studio, `git commit`…), or ask Claude: *"commit this with a short message"*.
+> RinAgent **never commits on its own.** You commit from *Changes* (below), the way you normally do (VS Code, Visual
+> Studio, `git commit`…), or by asking Claude: *"commit this with a short message"*.
+
+### Commit from RinAgent
+
+At the top of **Changes → Uncommitted**:
+
+1. **Choose the files.** Every file is ticked. Untick the ones to leave out; the box beside a folder's name ticks or
+   unticks all of its files.
+2. **Write the message**, or click **✻ Draft with Claude**. Claude (the small, cheap Haiku model) reads the ticked
+   changes and your last few commit messages, and writes one in the same style, e.g. with your team's `feat(claims):`
+   prefix. It's separate from your conversation: it doesn't make the conversation longer, and Claude's voice isn't used.
+   Hover over the button to see about how many tokens it sends. Afterwards it shows what the draft cost (usually a
+   fraction of a cent). Edit the draft as you like.
+3. Click **Commit 4 files to Frontend and Backend** (or press **Ctrl + Enter** in the message box).
+
+You get **one commit in each repo** that has ticked files, all with the same message, which suits a change made across
+frontend and backend together. Only the ticked files go in: anything you'd already staged in your editor stays staged and
+out of this commit. New files are added for you.
+
+Your repos' own git hooks run as usual (linting, tests, commit-message checks). If a hook stops the commit, its message
+appears in red and **nothing is committed in that repo**. Fix it and commit again. The button waits while Claude is
+working in this tab; if Claude is busy in another tab on the same repo, RinAgent asks **Commit anyway?** first.
+
+Commits use your normal git name and email. RinAgent doesn't push: push from your editor or ask Claude.
+
+### See recent commits
+
+**Changes → Commits** lists the newest commits on each folder's current branch, all folders in one list, newest first.
+The dot's colour shows which folder each one is in. **Show older commits** loads more.
+
+| You see | It means |
+|---|---|
+| `develop`, `🏷 v1.2` | Branches and tags pointing at that commit |
+| **✻** | Made while Claude was running a reply (Claude committed it) |
+| **not pushed** | Only on this computer so far |
+| **· not on the remote yet** (top) | The branch has never been pushed |
+
+Click a commit to see its full message and what it changed, file by file, with **Open** buttons. For a merge you see what
+the merge brought in. In a task's tab you see the task branch's commits. RinAgent remembers which view you used last.
+
+The **✻** marks are kept in `claude-commits.json` next to `workspaces.json` (in the desktop app, `%APPDATA%\RinAgent\`).
+Nothing is written into your repos.
 
 ---
 
@@ -503,6 +547,7 @@ Claude works, approval and question cards glow briefly when they appear, and the
 | **↑ / ↓**, **Enter / Tab** | Choose and insert a file from the @ list |
 | **Esc** | Stop Claude / close a floating panel |
 | **Ctrl + V** | Paste a screenshot into your message |
+| **Ctrl + Enter** | In the commit message box: commit the ticked files |
 | **Ctrl + Shift + F** | Focus mode on / off (in focus mode, a dot per tab at the top right; click one to switch) |
 | **Alt + 1** … **Alt + 9** | Switch to that workspace tab |
 | **Ctrl + Tab** / **Ctrl + Shift + Tab** | Next / previous tab (desktop app only; the browser keeps these for its own tabs) |

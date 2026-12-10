@@ -48,6 +48,12 @@ descriptions and lines are original, and member names are used only to say which
 
 - **Several repos in one session.** Claude starts in the workspace's primary folder; the others are added as extra working directories.
 - **Folder picker.** Create and edit workspaces in the app; saved to `workspaces.json`.
+- **Commit and commit history.** The Changes panel commits ticked files in each repo with one message
+  (`git commit --only` with the paths, so other staged work stays out; new files are added first and un-added if a hook
+  rejects the commit). *Draft with Claude* is a one-off `query()` on `haiku` with no tools, no settings and
+  `persistSession: false`, given the ticked diffs (~6k tokens max) and recent subjects. The Commits view merges
+  `git log` of every repo by time (paged by per-repo skip counts), marks unpushed commits (`@{u}..HEAD`), and marks commits
+  made during a reply (HEAD before/after each turn, stored in `claude-commits.json`); see `server/src/commits.ts`.
 - **Workspace tabs.** Several workspaces open at once, each with its own WebSocket and Claude Code process
   (`web/src/app/session.ts`; `agent.service.ts` keeps the tab list and exposes the active one). Tabs show live status;
   the window title, favicon and taskbar show the most urgent tab, and the desktop app notifies per tab
@@ -210,6 +216,7 @@ server/src/
   index.ts                      `npm start` entry: startServer() on the configured port
   agent.ts                      one Claude session: query(), streaming, permissions, resume/history, session list
   diffs.ts                      edit-diff hooks (before/after snapshots) and the Changes view (git diff)
+  commits.ts                    commit history, one commit's diff, committing chosen files, Draft with Claude, ✻ marks
   tasks.ts                      task worktrees: create (with rollback) / remove
   git.ts                        branch + dirty status, .git/HEAD watcher
   snapshots.ts                  per-turn git-tree snapshots for Undo / Redo
@@ -222,6 +229,7 @@ web/src/app/
   agent.service.ts              open tabs, the active tab's state for the page, REST calls
   session.ts                    one open workspace: its WebSocket, conversation and status
   clashes.ts                    open workspaces that share a repo folder
+  commits.component.ts          Changes panel: Commits view (history, one commit's diff)
   mention-input.component.ts    prompt box with @ autocomplete
   diff-view.component.ts        unified diff renderer with line numbers
   markdown.pipe.ts              marked → HTML (sanitized by Angular), code highlighting, in-page anchor links
@@ -236,7 +244,7 @@ web/src/app/
   colors.ts                     named workspace/chip colours, chip colour fallback
   theme-picker.component.ts     theme menu in the header
   tab-status.ts                 window title, favicon, taskbar status and per-tab notifications
-  panels.component.ts           Changes / History / Help drawers
+  panels.component.ts           Changes (with the commit box) / History / Help drawers
   workspace-editor.component.ts create/edit workspace, finish task
   folder-picker.component.ts    folder browser dialog
   task-dialog.component.ts      new task dialog

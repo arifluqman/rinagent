@@ -403,7 +403,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @if (agent.modeNote()) {
         <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss">✕</button></div>
       }
-      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" [beforeSend]="checkClash" />
+      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" [beforeSend]="checkSend" />
       @if (ctx(); as c) {
         <div class="ctxmeter" [class.warn]="c.level === 'warn'" [class.over]="c.level === 'over'" [title]="c.title">
           <div class="ctx-top">
@@ -736,13 +736,17 @@ export class AppComponent {
     return [...byOther].map(([name, folders]) => `${name} is also open on ${folders.join(' and ')}.`).join(' ');
   }
   /** Before sending: if a tab sharing a repo with this one is busy, ask first. */
-  checkClash = () => {
+  checkClash = (doing: 'send' | 'commit' = 'send') => {
     const busy = (this.clashes()[this.workspaceId()] ?? []).filter((c) => this.agent.tabs().some((t) => t.workspaceId === c.otherId && t.busy()));
     if (!busy.length) return true;
     const names = [...new Set(busy.map((c) => c.otherName))].join(' and ');
     const folders = [...new Set(busy.map((c) => c.folder))].join(' and ');
-    return confirm(`Claude is working in ${names} right now, in the same ${folders} folder. Both could change the same files.\n\nSend anyway?`);
+    return doing === 'send'
+      ? confirm(`Claude is working in ${names} right now, in the same ${folders} folder. Both could change the same files.\n\nSend anyway?`)
+      : confirm(`Claude is working in ${names} right now, in the same ${folders} folder, and could change files while you commit.\n\nCommit anyway?`);
   };
+
+  checkSend = () => this.checkClash('send');
 
   closeTab(s: WorkspaceSession) {
     if (s.busy() && !confirm(`Claude is still working in ${this.tabName(s.workspaceId)}. Close the tab and stop it?`)) return;
@@ -984,6 +988,7 @@ export class AppComponent {
   });
 
   constructor() {
+    this.agent.beforeRepoWrite = () => this.checkClash('commit');
     setInterval(() => { if (this.agent.tabs().some((s) => s.busy())) this.secTick.set(Date.now()); }, 1000);
     // While Claude works: count seconds, and shuffle the phrases once per run so each run feels different.
     effect((onCleanup) => {

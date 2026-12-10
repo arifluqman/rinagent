@@ -21,7 +21,17 @@ export interface WorkspaceConfig { id?: string; name: string; roots: WorkspaceRo
 export interface FolderEntry { name: string; path: string; isGitRepo: boolean; }
 export interface FolderListing { path: string | null; parent: string | null; isGitRepo: boolean; folders: FolderEntry[]; }
 export interface FileDiff { path: string; patch: string; added: number; removed: number; created: boolean; }
-export interface ChangedFile { path: string; status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'; added: number; removed: number; patch: string; }
+export interface ChangedFile { path: string; oldPath?: string; status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'; added: number; removed: number; patch: string; }
+export interface CommitRow {
+  alias: string; sha: string; short: string; author: string; time: number; subject: string; refs: string[];
+  merge: boolean; pushed: boolean | null; claude: boolean;
+}
+export interface RepoLogInfo { alias: string; label: string; branch: string | null; upstream: string | null; error?: string }
+export interface CommitLog { commits: CommitRow[]; repos: RepoLogInfo[]; skip: Record<string, number>; more: boolean }
+export interface CommitDetail { sha: string; body: string; parents: number; files: ChangedFile[]; trimmed: boolean }
+export interface CommitResult { alias: string; label: string; ok: boolean; sha?: string; files: number; error?: string }
+/** Files to commit, per folder alias. */
+export type FilePick = Record<string, string[]>;
 export interface RootChanges { alias: string; label: string; path: string; error?: string; files: ChangedFile[]; }
 export interface Question { question: string; header: string; options: { label: string; description: string; preview?: string }[]; multiSelect: boolean; }
 /** An "always allow" choice on an approval card. */
@@ -230,6 +240,31 @@ export class AgentService {
   refreshFiles(): Observable<FileStatus> { return this.active()?.refreshFiles() ?? EMPTY; }
   searchFiles(q: string): Observable<FileHit[]> { return this.active()?.searchFiles(q) ?? of([]); }
   changes(): Observable<RootChanges[]> { return this.active()?.changes() ?? of([]); }
+
+  // ---- Changes panel: commits ----
+  private wsUrl(rest: string) { return `/api/workspaces/${encodeURIComponent(this.currentWorkspaceId() ?? "")}${rest}`; }
+  commitLog(skip: Record<string, number> = {}): Observable<CommitLog> {
+    return this.http.get<CommitLog>(this.wsUrl('/commits'), { params: { skip: JSON.stringify(skip) } });
+  }
+  commitDetail(alias: string, sha: string): Observable<CommitDetail> {
+    return this.http.get<CommitDetail>(this.wsUrl(`/commits/${encodeURIComponent(alias)}/${encodeURIComponent(sha)}`));
+  }
+  commit(message: string, files: FilePick): Observable<CommitResult[]> {
+    return this.http.post<CommitResult[]>(this.wsUrl('/commit'), { message, files });
+  }
+  draftTokens(files: FilePick): Observable<{ tokens: number }> {
+    return this.http.get<{ tokens: number }>(this.wsUrl('/commit/draft'), { params: { files: JSON.stringify(files) } });
+  }
+  draftMessage(files: FilePick): Observable<{ message: string; costUsd?: number }> {
+    return this.http.post<{ message: string; costUsd?: number }>(this.wsUrl('/commit/draft'), { files });
+  }
+  /** Commit messages being written, per workspace (kept while the panel is closed). */
+  readonly commitMessages = new Map<string, string>();
+  /**
+   * Asked before committing (set by the page): false when you'd rather not, e.g. Claude is busy in another tab on the
+   * same repo and you cancelled.
+   */
+  beforeRepoWrite: () => boolean = () => true;
   sessions(): Observable<SessionSummary[]> { return this.active()?.sessions() ?? of([]); }
 
   // ---- not tied to a tab ----

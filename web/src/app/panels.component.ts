@@ -1,6 +1,8 @@
-import { Component, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnInit, Output, ViewChild, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { AgentService, RootChanges, SessionSummary } from './agent.service';
+import { AgentService, CommitResult, FilePick, RootChanges, SessionSummary } from './agent.service';
+import { CommitLogComponent } from './commits.component';
+import { FormsModule } from '@angular/forms';
 import { DiffViewComponent } from './diff-view.component';
 import { MarkdownPipe, followAnchor } from './markdown.pipe';
 import { ThemeService } from './theme.service';
@@ -75,19 +77,54 @@ export class DrawerComponent {
   }
 }
 
+const VIEW_KEY = 'rinagent.changesView';
+function readView(): 'uncommitted' | 'commits' {
+  try { return localStorage.getItem(VIEW_KEY) === 'commits' ? 'commits' : 'uncommitted'; } catch { return 'uncommitted'; }
+}
+
 /** Everything uncommitted in each repo, file by file, so you can review before committing. */
 @Component({
   selector: 'app-changes-panel',
   standalone: true,
-  imports: [DrawerComponent, DiffViewComponent],
+  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule],
   template: `
-    <app-drawer title="Changes (not yet committed)" (closed)="closed.emit()">
-      <button actions (click)="toggleLayout()" [title]="'Switch to ' + (theme.diffMode() === 'split' ? 'one-column' : 'side-by-side') + ' diffs'">
-        {{ theme.diffMode() === 'split' ? '☰ One column' : '◫ Side by side' }}</button>
-      <button actions (click)="togglePaths()" [attr.aria-pressed]="fullPaths()"
-        [title]="fullPaths() ? 'Show file names only' : 'Show the folder each file is in'">{{ fullPaths() ? 'File names' : 'Full paths' }}</button>
-      <button actions (click)="load()" [disabled]="loading()">{{ loading() ? 'Loading…' : '↻ Refresh' }}</button>
+    <app-drawer title="Changes" (closed)="closed.emit()">
+      <div actions class="views" role="tablist" aria-label="Changes panel view">
+        <button role="tab" [attr.aria-selected]="view() === 'uncommitted'" [class.on]="view() === 'uncommitted'" (click)="setView('uncommitted')"
+          title="Files changed since the last commit">Uncommitted@if (fileCount()) { <span class="n">{{ fileCount() }}</span> }</button>
+        <button role="tab" [attr.aria-selected]="view() === 'commits'" [class.on]="view() === 'commits'" (click)="setView('commits')"
+          title="Recent commits on each repo's current branch">Commits</button>
+      </div>
+      @if (view() === 'commits') { <button actions (click)="log?.reload()">↻ Refresh</button> }
+      @if (view() !== 'commits') {
+        <button actions (click)="toggleLayout()" [title]="'Switch to ' + (theme.diffMode() === 'split' ? 'one-column' : 'side-by-side') + ' diffs'">
+          {{ theme.diffMode() === 'split' ? '☰ One column' : '◫ Side by side' }}</button>
+      }
+      @if (view() !== 'commits') {
+        <button actions (click)="togglePaths()" [attr.aria-pressed]="fullPaths()"
+          [title]="fullPaths() ? 'Show file names only' : 'Show the folder each file is in'">{{ fullPaths() ? 'File names' : 'Full paths' }}</button>
+      }
+      @if (view() !== 'commits') { <button actions (click)="load()" [disabled]="loading()">{{ loading() ? 'Loading…' : '↻ Refresh' }}</button> }
+      @if (view() === 'commits') {
+        <app-commit-log #logView />
+      } @else {
       @if (fileCount()) {
+        <div class="commitbox">
+          <textarea [(ngModel)]="message" (ngModelChange)="saveMessage()" rows="3" aria-label="Commit message"
+            placeholder="Commit message: the first line is the summary" (keydown.control.enter)="commit()"></textarea>
+          <div class="cb-row">
+            <button (click)="draft()" [disabled]="drafting() || !pickedCount()"
+              [title]="'Claude (Haiku) writes a message from the ticked changes, in the style of your recent commits. Separate from your conversation.' + (draftTokens() ? ' Sends about ' + draftTokens()!.toLocaleString() + ' tokens.' : '')">
+              {{ drafting() ? 'Drafting…' : '✻ Draft with Claude' }}</button>
+            <span class="muted">{{ draftNote() }}</span>
+            <span class="spacer"></span>
+            <button class="primary" (click)="commit()" [disabled]="!canCommit()" [title]="commitHint()">{{ committing() ? 'Committing…' : commitLabel() }}</button>
+          </div>
+          @for (r of results(); track r.alias) {
+            @if (r.ok) { <div class="ok">✓ Committed <span class="mono">{{ r.sha }}</span> to {{ r.label }} ({{ r.files }} file{{ r.files === 1 ? '' : 's' }})</div> }
+            @else { <div class="error">✗ {{ r.label }}: nothing committed. {{ r.error }}</div> }
+          }
+        </div>
         <div class="review">
           <button (click)="askReview()" [disabled]="agent.busy() || !agent.connected()"
             [title]="agent.busy() ? 'Claude is working: wait for it to finish' : 'Claude reviews every uncommitted change in this workspace the way ' + theme.current().name + ' would, without changing any files'">
@@ -97,12 +134,19 @@ export class DrawerComponent {
       }
       @for (r of roots(); track r.alias) {
         <section>
-          <h4><span [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</span>
+          <h4>
+            @if (r.files.length) {
+              <input type="checkbox" [checked]="allPicked(r)" [indeterminate]="somePicked(r)" (change)="pickAll(r, $any($event.target).checked)"
+                [attr.aria-label]="'Commit every file in ' + r.label" [title]="'Tick or untick every file in ' + r.label" />
+            }
+            <span [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</span>
             <span class="muted">{{ r.files.length }} file{{ r.files.length === 1 ? '' : 's' }} in <span class="mono">{{ r.path }}</span></span></h4>
           @if (r.error) { <div class="error">{{ r.error }}</div> }
           @for (f of r.files; track f.path) {
             <div class="file">
               <div class="head" (click)="toggle(r.alias + f.path)">
+                <input type="checkbox" [checked]="picked(r.alias, f.path)" (click)="$event.stopPropagation()"
+                  (change)="pick(r.alias, f.path, $any($event.target).checked)" [attr.aria-label]="'Include ' + f.path + ' in the commit'" />
                 <span class="caret">{{ open().has(r.alias + f.path) ? '▾' : '▸' }}</span>
                 <span class="status" [attr.data-s]="f.status">{{ f.status }}</span>
                 <span class="path mono" [title]="f.path">
@@ -127,6 +171,7 @@ export class DrawerComponent {
           }
         </section>
       }
+      }
     </app-drawer>
   `,
   styles: [`
@@ -143,6 +188,20 @@ export class DrawerComponent {
     .status[data-s="deleted"] { color: var(--red); }
     .add { color: var(--green); } .del { color: var(--red); }
     .open { padding: 0 8px; font-size: 12px; margin-left: 4px; }
+    .views { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .views button { border: none; border-radius: 0; padding: 3px 12px; background: transparent; color: var(--muted); }
+    .views button.on { background: var(--panel-2); color: var(--heading); }
+    .views .n { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--bg); }
+    .commitbox { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+    .commitbox textarea { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 9px; resize: vertical; min-height: 54px; }
+    .commitbox textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+    .cb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .cb-row .spacer { flex: 1; }
+    .primary { border-color: var(--accent); color: var(--heading); }
+    .primary:disabled { border-color: var(--border); }
+    .ok { color: var(--green); font-size: 13px; }
+    h4 input, .head input { accent-color: var(--accent); margin: 0; }
     .review { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
     .review button { border-color: var(--accent); }
     .review .muted { flex: 1; min-width: 180px; }
@@ -185,13 +244,112 @@ export class ChangesPanelComponent implements OnInit {
   open = signal(new Set<string>());
   loading = signal(false);
 
-  ngOnInit() { this.load(); }
+  // ---- views ----
+  @ViewChild('logView') log?: CommitLogComponent;
+  view = signal<'uncommitted' | 'commits'>(readView());
+  setView(v: 'uncommitted' | 'commits') { this.view.set(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } }
+
+  // ---- what to commit: every file is ticked unless you untick it ----
+  private unpicked = signal(new Set<string>());
+  picked = (alias: string, p: string) => !this.unpicked().has(alias + '\0' + p);
+  pick(alias: string, p: string, on: boolean) {
+    const s = new Set(this.unpicked());
+    on ? s.delete(alias + '\0' + p) : s.add(alias + '\0' + p);
+    this.unpicked.set(s);
+    this.refreshTokens();
+  }
+  allPicked = (r: RootChanges) => r.files.every((f) => this.picked(r.alias, f.path));
+  somePicked = (r: RootChanges) => !this.allPicked(r) && r.files.some((f) => this.picked(r.alias, f.path));
+  pickAll(r: RootChanges, on: boolean) {
+    const s = new Set(this.unpicked());
+    for (const f of r.files) on ? s.delete(r.alias + '\0' + f.path) : s.add(r.alias + '\0' + f.path);
+    this.unpicked.set(s);
+    this.refreshTokens();
+  }
+  /** The ticked files, per repo. */
+  pickedFiles(): FilePick {
+    const out: FilePick = {};
+    for (const r of this.roots()) {
+      const ps = r.files.filter((f) => this.picked(r.alias, f.path)).map((f) => f.path);
+      if (ps.length) out[r.alias] = ps;
+    }
+    return out;
+  }
+  pickedCount = () => Object.values(this.pickedFiles()).reduce((n, a) => n + a.length, 0);
+  private pickedLabels = () => this.roots().filter((r) => this.pickedFiles()[r.alias]).map((r) => r.label);
+
+  // ---- the commit ----
+  message = '';
+  private wsId = '';
+  saveMessage() { this.agent.commitMessages.set(this.wsId, this.message); }
+  committing = signal(false);
+  results = signal<CommitResult[]>([]);
+  canCommit = () => !this.committing() && !this.agent.busy() && !!this.message.trim() && this.pickedCount() > 0;
+  commitLabel() {
+    const n = this.pickedCount(), repos = this.pickedLabels();
+    return n ? `Commit ${n} file${n === 1 ? '' : 's'} to ${repos.join(' and ')}` : 'Commit';
+  }
+  commitHint() {
+    if (this.agent.busy()) return 'Wait for Claude to finish in this tab';
+    if (!this.pickedCount()) return 'Tick the files to commit';
+    if (!this.message.trim()) return 'Write a commit message (or draft one with Claude)';
+    return 'One commit in each repo with ticked files, with this message. Only the ticked files go in. (Ctrl+Enter)';
+  }
+  commit() {
+    if (!this.canCommit() || !this.agent.beforeRepoWrite()) return;
+    this.committing.set(true);
+    this.results.set([]);
+    this.agent.commit(this.message, this.pickedFiles()).subscribe({
+      next: (res) => {
+        this.results.set(res);
+        this.committing.set(false);
+        if (res.some((r) => r.ok) && res.every((r) => r.ok)) { this.message = ''; this.saveMessage(); this.draftNote.set(''); }
+        this.load();
+      },
+      error: (e) => { this.results.set([{ alias: '', label: 'Commit', ok: false, files: 0, error: e?.error?.error ?? 'RinAgent could not commit.' }]); this.committing.set(false); },
+    });
+  }
+
+  // ---- Draft with Claude ----
+  drafting = signal(false);
+  draftNote = signal('');
+  draftTokens = signal<number | null>(null);
+  private lastDraft = '';
+  private tokenTimer?: ReturnType<typeof setTimeout>;
+  private refreshTokens() {
+    clearTimeout(this.tokenTimer);
+    this.tokenTimer = setTimeout(() => {
+      if (!this.pickedCount()) { this.draftTokens.set(null); return; }
+      this.agent.draftTokens(this.pickedFiles()).subscribe({ next: (r) => this.draftTokens.set(r.tokens), error: () => this.draftTokens.set(null) });
+    }, 400);
+  }
+  draft() {
+    if (this.message.trim() && this.message !== this.lastDraft && !confirm('Replace the message you wrote with Claude\u2019s draft?')) return;
+    this.drafting.set(true);
+    this.draftNote.set('');
+    this.agent.draftMessage(this.pickedFiles()).subscribe({
+      next: (r) => {
+        this.message = this.lastDraft = r.message;
+        this.saveMessage();
+        this.drafting.set(false);
+        this.draftNote.set(`Drafted by Claude${r.costUsd !== undefined ? ` for $${r.costUsd.toFixed(4)}` : ''}. Edit it as you like.`);
+      },
+      error: (e) => { this.drafting.set(false); this.draftNote.set(e?.error?.error ?? 'Claude couldn\u2019t draft a message.'); },
+    });
+  }
+
+  ngOnInit() {
+    this.wsId = this.agent.currentWorkspaceId() ?? '';
+    this.message = this.agent.commitMessages.get(this.wsId) ?? '';
+    this.load();
+  }
 
   load() {
     this.loading.set(true);
     this.agent.changes().subscribe({
       next: (r) => {
         this.roots.set(r);
+        this.refreshTokens();
         // open everything when there are only a few files
         const total = r.reduce((n, x) => n + x.files.length, 0);
         if (total <= 5) this.open.set(new Set(r.flatMap((x) => x.files.map((f) => x.alias + f.path))));
