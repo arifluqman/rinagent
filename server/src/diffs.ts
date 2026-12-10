@@ -102,6 +102,8 @@ export function editDiffHooks(ws: Workspace, send: (e: FileDiffEvent) => void): 
 
 export interface ChangedFile {
   path: string; // relative to the repo
+  /** Renames: the old path (committing a rename needs both). */
+  oldPath?: string;
   status: "modified" | "added" | "deleted" | "renamed" | "untracked";
   added: number;
   removed: number;
@@ -120,7 +122,7 @@ async function git(cwd: string, ...args: string[]) {
   return (await run("git", args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024 })).stdout;
 }
 
-function parseGitDiff(out: string): ChangedFile[] {
+export function parseGitDiff(out: string): ChangedFile[] {
   const files: ChangedFile[] = [];
   for (const chunk of out.split(/^(?=diff --git )/m)) {
     if (!chunk.startsWith("diff --git ")) continue;
@@ -131,8 +133,10 @@ function parseGitDiff(out: string): ChangedFile[] {
     else if (/^deleted file mode/m.test(chunk)) status = "deleted";
     else if (/^rename from/m.test(chunk)) status = "renamed";
     const binary = /^Binary files /m.test(chunk);
+    const from = status === "renamed" ? /^rename from (.+)$/m.exec(chunk)?.[1] : undefined;
     files.push({
       path: m?.[1] ?? header,
+      ...(from ? { oldPath: from } : {}),
       status,
       patch: binary ? "(binary file)" : chunk,
       ...countLines(chunk),

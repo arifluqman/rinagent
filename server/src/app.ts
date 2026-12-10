@@ -10,6 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import { commitDetail, commitFiles, draftMessage, draftPrompt, draftTokens, setMarksFile, workspaceLog } from "./commits.js";
 import { workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
 import { listFolders } from "./folders.js";
@@ -51,6 +52,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const indexes = new Map(config.workspaces.map((w) => [w.id, new FileIndex(w)]));
   const getWs = (id: string) => config.workspaces.find((w) => w.id === id);
   const STARTED = new Date().toISOString();
+  setMarksFile(path.join(path.dirname(configPath), "claude-commits.json"));
 
   async function rootStatus(ws: Workspace) {
     return Promise.all(
@@ -142,6 +144,48 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const ws = getWs(req.params.id);
     if (!ws) return void res.status(404).json({ error: "unknown workspace" });
     res.json(await workspaceChanges(ws));
+  });
+
+  // ---- Changes panel: Commits view and committing ----
+  const rootOf = (ws: Workspace, alias: unknown) => ws.roots.find((r) => r.alias === alias);
+  const asPick = (v: unknown): Record<string, string[]> =>
+    Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).map(([k, a]) => [k, Array.isArray(a) ? a.filter((x) => typeof x === "string") : []]));
+  const fail = (res: express.Response, err: unknown) => res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+
+  // Newest commits of every repo's current branch. ?skip={"fe":50,"be":12} (from the last answer) for the next page.
+  app.get("/api/workspaces/:id/commits", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    let skip: Record<string, number> = {};
+    try { skip = JSON.parse(String(req.query.skip ?? "{}")); } catch { /* first page */ }
+    res.json(await workspaceLog(ws, skip));
+  });
+
+  // One commit: its message and diff.
+  app.get("/api/workspaces/:id/commits/:alias/:sha", async (req, res) => {
+    const ws = getWs(req.params.id);
+    const r = ws && rootOf(ws, req.params.alias);
+    if (!r) return void res.status(404).json({ error: "unknown workspace or folder" });
+    try { res.json(await commitDetail(r.path, req.params.sha)); } catch (err) { fail(res, err); }
+  });
+
+  // Commit the chosen files: { message, files: { fe: ["src/a.ts"], be: [...] } }. One result per repo.
+  app.post("/api/workspaces/:id/commit", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json(await commitFiles(ws, String(req.body?.message ?? ""), asPick(req.body?.files))); } catch (err) { fail(res, err); }
+  });
+
+  // How many tokens "Draft with Claude" would send for these files (?files=JSON), and the draft itself (POST).
+  app.get("/api/workspaces/:id/commit/draft", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json({ tokens: draftTokens(await draftPrompt(ws, asPick(JSON.parse(String(req.query.files ?? "{}"))))) }); } catch (err) { fail(res, err); }
+  });
+  app.post("/api/workspaces/:id/commit/draft", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json(await draftMessage(ws, asPick(req.body?.files), opts.claudeExecutable)); } catch (err) { fail(res, err); }
   });
 
   // Past conversations, for the History panel.

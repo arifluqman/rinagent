@@ -14,6 +14,7 @@ import { extraRoots, primaryRoot, type Workspace } from "./config.js";
 import { editDiffHooks, type FileDiffEvent } from "./diffs.js";
 import { findRecentPlan, planDirectories } from "./plans.js";
 import { changedBetween, restore, snapshot, type ChangedFile } from "./snapshots.js";
+import { headOf, markClaudeCommits } from "./commits.js";
 import { isPersona, isVoiceLevel, personaPrompt, type PersonaId, type VoiceLevel } from "./persona.js";
 
 /** Events sent from server → browser. Kept small and UI-friendly instead of forwarding raw SDK messages. */
@@ -197,7 +198,7 @@ export class AgentSession {
   /** The voice changed while Claude was working: restart Claude Code (same conversation) once the turn ends. */
   private personaChanged = false;
   /** Snapshots taken as the current turn started (repo alias → tree), for "Undo this turn". */
-  private before?: { turn: string; roots: { alias: string; path: string; tree: string }[] };
+  private before?: { turn: string; roots: { alias: string; path: string; tree: string; head: string | null }[] };
   private turns = new Map<string, TurnRecord>();
   /** Files put back by Undo/Redo since Claude last heard from us: mentioned with the next message so Claude re-reads them. */
   private undoNotes: string[] = [];
@@ -485,10 +486,10 @@ export class AgentSession {
 
   /** Saves every repo's files (repos that aren't git repos are left out: their turns can't be undone). */
   private async snapshotAll() {
-    const out: { alias: string; path: string; tree: string }[] = [];
+    const out: { alias: string; path: string; tree: string; head: string | null }[] = [];
     for (const r of this.ws.roots) {
       const tree = await snapshot(r.path).catch(() => null);
-      if (tree) out.push({ alias: r.alias, path: r.path, tree });
+      if (tree) out.push({ alias: r.alias, path: r.path, tree, head: await headOf(r.path) });
     }
     return out;
   }
@@ -497,6 +498,8 @@ export class AgentSession {
   private async recordTurn(before: NonNullable<AgentSession["before"]>) {
     const record: TurnRecord = { roots: [] };
     for (const b of before.roots) {
+      // Commits Claude made during the reply get a ✻ in the Commits list.
+      await markClaudeCommits(b.path, b.head, await headOf(b.path)).catch(() => {});
       const after = await snapshot(b.path).catch(() => null);
       if (!after) continue;
       const files = await changedBetween(b.path, b.tree, after).catch(() => []);

@@ -10,6 +10,8 @@ desktop/release/
 
 # Your own setup: workspace folders on your computer (see workspaces.example.json)
 workspaces.json
+# Which commits Claude made (for the ✻ in the Commits list)
+claude-commits.json
 
 # Secrets, just in case
 .env
