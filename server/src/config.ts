@@ -7,6 +7,10 @@ import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 export const COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "brown", "grey"] as const;
 export type ColorName = (typeof COLORS)[number];
 const asColor = (v: unknown): ColorName | undefined => (COLORS.includes(v as ColorName) ? (v as ColorName) : undefined);
+/** The page's themes (one per Nightcord member). */
+export const THEME_IDS = ["kanade", "mafuyu", "ena", "mizuki"] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
+const asTheme = (v: unknown): ThemeId | undefined => (THEME_IDS.includes(v as ThemeId) ? (v as ThemeId) : undefined);
 
 export interface WorkspaceRoot {
   /** Short prefix used in @-mentions, e.g. "fe" → @fe:src/app/app.ts */
@@ -26,6 +30,8 @@ export interface Workspace {
   permissionMode?: PermissionMode;
   /** Stripe colour across the top of the page; unset = none. */
   color?: ColorName;
+  /** Theme this workspace always uses (and Claude's voice in it, when voices are on); unset = the theme menu's choice. */
+  theme?: ThemeId;
   /** Set for task workspaces made by "New task": each repo is a git worktree on its own branch. */
   task?: { name: string; branch: string; parentId: string };
 }
@@ -93,7 +99,8 @@ export function validateWorkspace(input: any): Workspace {
       ? { name: t.name, branch: t.branch, parentId: t.parentId }
       : undefined;
   const color = asColor(input?.color);
-  return { id, name, roots, primary, permissionMode, ...(color ? { color } : {}), ...(task ? { task } : {}) };
+  const theme = asTheme(input?.theme);
+  return { id, name, roots, primary, permissionMode, ...(color ? { color } : {}), ...(theme ? { theme } : {}), ...(task ? { task } : {}) };
 }
 
 export function primaryRoot(ws: Workspace): WorkspaceRoot {

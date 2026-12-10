@@ -79,6 +79,7 @@ export async function createTask(base: Workspace, req: TaskRequest, siblings: Wo
     roots,
     primary: base.primary,
     permissionMode: base.permissionMode,
+    ...(base.theme ? { theme: base.theme } : {}),
     // Each task gets its own stripe colour (first one not used by its workspace or sibling tasks),
     // so it's obvious which task you're typing into.
     color: COLORS.find((c) => !siblings.some((s) => s.color === c)) ?? COLORS[siblings.length % COLORS.length],

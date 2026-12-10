@@ -53,9 +53,11 @@ export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<
       last.set(s, now);
       if (!desktop?.notify || prev === undefined || prev === now) continue;
       untracked(() => {
-        const id = theme.flair() as keyof typeof NOTIFY | '';
+        // In that tab's own voice (its workspace's theme), not the one on screen.
+        const id = theme.flairFor(agent.workspaceThemes()[s.workspaceId]) as keyof typeof NOTIFY | '';
         const v = id ? NOTIFY[id] : undefined;
-        const title = (line: string | undefined, plain: string) => (line ? `${theme.current().emoji} ${line}` : plain);
+        const emoji = theme.themes.find((x) => x.id === id)?.emoji ?? '';
+        const title = (line: string | undefined, plain: string) => (line ? `${emoji} ${line}` : plain);
         const name = nameOf(s.workspaceId);
         if (now === 'needs-you') desktop!.notify!({ title: title(v?.needsYou, 'Claude needs you'), body: `${name}: approve a change or answer a question.`, workspaceId: s.workspaceId });
         else if (prev === 'working' && (now === 'done' || now === 'idle')) desktop!.notify!({ title: title(v?.done, 'Claude is done'), body: name, workspaceId: s.workspaceId });

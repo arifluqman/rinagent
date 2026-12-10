@@ -56,8 +56,13 @@ function write(key: string, value: string) {
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
   readonly themes = THEMES;
+  /** The theme menu's choice: used by every workspace that doesn't have its own. */
   readonly id = signal<ThemeId>(this.load());
-  readonly current = computed<Theme>(() => THEMES.find((t) => t.id === this.id())!);
+  /** The open workspace's own theme, if it has one (set by AgentService when you switch tabs). */
+  readonly override = signal<ThemeId | null>(null);
+  /** The theme on screen now. */
+  readonly effective = computed<ThemeId>(() => this.override() ?? this.id());
+  readonly current = computed<Theme>(() => THEMES.find((t) => t.id === this.effective())!);
   readonly font = signal<FontMode>(read(FONT_KEY, ['sans', 'mono'] as const, 'sans'));
   readonly diffMode = signal<DiffMode>(read(DIFF_KEY, ['unified', 'split'] as const, 'unified'));
   /** Changes panel: show each file's full path ('full') or just its name ('name'). */
@@ -84,7 +89,11 @@ export class ThemeService {
   /** "Claude's voice": 'theme' = Claude chats in the manner of the theme's member; 'normal' = as usual. */
   readonly voice = signal<'normal' | 'theme'>(read(VOICE_KEY, ['normal', 'theme'] as const, 'normal'));
   /** The character Claude speaks as right now (the theme's id), or '' for none. */
-  readonly persona = computed(() => (this.voice() === 'theme' ? this.id() : ''));
+  readonly persona = computed(() => this.personaFor(this.override()));
+  /** Claude's character in a workspace with this theme (null = the theme menu's choice), or '' when voices are off. */
+  personaFor(theme: ThemeId | null | undefined): ThemeId | '' { return this.voice() === 'theme' ? (theme ?? this.id()) : ''; }
+  /** The voice's extras for a workspace with this theme ('' at Light or with voices off). */
+  flairFor(theme: ThemeId | null | undefined): ThemeId | '' { return this.voiceLevel() === 'light' ? '' : this.personaFor(theme); }
   /** Light: one in-character line per reply. Normal: noticeable throughout. Strong: fully in character. */
   readonly voiceLevel = signal<VoiceLevel>(read(VOICE_LEVEL_KEY, ['light', 'normal', 'strong'] as const, 'normal'));
   /**
@@ -108,11 +117,21 @@ export class ThemeService {
     effect(() => write(FOCUS_KEY, this.focus() ? 'on' : 'off'));
     effect(() => write(VOICE_KEY, this.voice()));
     effect(() => write(VOICE_LEVEL_KEY, this.voiceLevel()));
+    effect(() => write(KEY, this.id()));
+  }
+
+  /** Shows a workspace's own theme (or the theme menu's, with null), crossfading when it changes. */
+  setOverride(id: ThemeId | null) {
+    if (id === this.override()) return;
+    const change = () => { this.override.set(id); this.applyTheme(this.current()); };
+    if ((id ?? this.id()) === this.effective()) change(); // same look: no fade
+    else crossfade(change);
   }
 
   /** Switch theme with a short crossfade. */
   set(id: ThemeId) {
     if (id === this.id()) return;
+    if (this.override()) { this.id.set(id); return; } // the workspace on screen has its own theme: nothing to repaint
     crossfade(() => {
       this.id.set(id);
       this.applyTheme(this.current()); // apply now (inside the transition), not on the next effect run
@@ -133,7 +152,6 @@ export class ThemeService {
     for (const [k, v] of Object.entries(themeVars(t))) root.style.setProperty(k, v);
     root.dataset['theme'] = t.id;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.colors.panel);
-    write(KEY, t.id);
   }
 
   private applyFont(f: FontMode) {

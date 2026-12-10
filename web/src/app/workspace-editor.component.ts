@@ -2,6 +2,7 @@ import { ChangeDetectorRef, Component, EventEmitter, Input, OnInit, Output, inje
 import { FormsModule } from '@angular/forms';
 import { AgentService, WorkspaceConfig, WorkspaceRoot } from './agent.service';
 import { FolderPickerComponent } from './folder-picker.component';
+import { THEMES } from './themes';
 import { COLOR_EMOJI, COLOR_HEX, COLOR_NAMES, rootColor } from './colors';
 import { desktop } from './desktop';
 
@@ -29,6 +30,14 @@ import { desktop } from './desktop';
           </div>
           <span class="hint">Shown as a stripe across the top, so you always know which {{ model.task ? 'task' : 'workspace' }} you're typing into.</span>
         </div>
+
+        <label class="row">Theme
+          <select [(ngModel)]="model.theme" aria-label="Theme for this workspace">
+            <option [ngValue]="undefined">Default (the theme menu's choice)</option>
+            @for (th of themes; track th.id) { <option [ngValue]="th.id">{{ th.emoji }} {{ th.name }}</option> }
+          </select>
+          <span class="hint">This {{ model.task ? 'task' : 'workspace' }} always looks like this, and Claude talks like this member here when Claude's voice is on.</span>
+        </label>
 
         <div class="roots">
           <div class="head"><span>Starts in</span><span>Label</span><span>Alias (&#64;)</span><span>Chip colour</span><span>Folder</span><span></span></div>
@@ -142,6 +151,7 @@ export class WorkspaceEditorComponent implements OnInit {
   hex = COLOR_HEX;
   emoji = COLOR_EMOJI;
   chipColor = rootColor;
+  themes = THEMES;
 
   ngOnInit() {
     if (this.workspaceId) {

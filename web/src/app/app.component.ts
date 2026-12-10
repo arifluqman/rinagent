@@ -49,6 +49,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             draggable="true" (dragstart)="dragTab = s" (dragover)="$event.preventDefault()" (drop)="dropTab(i)"
             [title]="tabTitle(s, i)">
             <span class="st" [attr.data-s]="s.state()" aria-hidden="true">{{ stateMark(s.state()) }}</span>
+            @if (themeOf(s.workspaceId); as th) { <span class="th" [title]="th.name + ' theme'">{{ th.emoji }}</span> }
             <span class="nm">{{ w?.task ? '⎇ ' : '' }}{{ tabName(s.workspaceId) }}</span>
             @if (s.state() === 'working' && s.busySince()) { <span class="tm">{{ elapsedOf(s) }}</span> }
             @if (s === agent.active()) {
@@ -507,6 +508,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .wtab:hover { color: var(--text); background: color-mix(in srgb, var(--panel) 60%, transparent); }
     .wtab.on { color: var(--heading); background: var(--panel); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
     .wtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wtab .th { font-size: 12px; margin: 0 -2px; }
     .wtab .nm { overflow: hidden; text-overflow: ellipsis; }
     .wtab .tm { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--accent); }
     .wtab .st { width: 12px; text-align: center; font-size: 11px; line-height: 1; }
@@ -655,6 +657,8 @@ export class AppComponent {
   plusOpen = signal(false);
   dragTab?: WorkspaceSession;
   wsOf = (id: string) => this.workspaces().find((w) => w.id === id);
+  /** A workspace's own theme, for its tab (none when it follows the theme menu). */
+  themeOf = (id: string) => { const t = this.agent.workspaceThemes()[id]; return t ? this.theme.themes.find((x) => x.id === t) : undefined; };
   tabName = (id: string) => { const w = this.wsOf(id); return w ? (w.task ? w.task.name : w.name) : 'Workspace'; };
   colorVar = (c: string) => COLOR_HEX[c as ColorName] ?? 'var(--accent)';
   /** Workspaces without a tab, for the ＋ menu (each main workspace followed by its tasks). */
@@ -936,6 +940,7 @@ export class AppComponent {
   private refreshList(then?: (list: Workspace[]) => void) {
     this.agent.workspaces().subscribe((list) => {
       this.workspaces.set(list);
+      this.agent.setWorkspaceList(list);
       for (const t of this.agent.tabs()) if (!list.some((w) => w.id === t.workspaceId)) this.agent.closeTab(t);
       then?.(list);
     });

@@ -78,18 +78,29 @@ import type { VoiceLevel } from './theme.service';
             </div>
           </div>
         </div>
+        @if (agent.active()) {
+          <div class="setting scope">
+            <span>Theme for</span>
+            <div class="seg" role="radiogroup" aria-label="Which workspaces this theme is for">
+              <button role="radio" [attr.aria-checked]="!own()" [class.on]="!own()" (click)="setScope(false)"
+                title="Every workspace without a theme of its own">All workspaces</button>
+              <button role="radio" [attr.aria-checked]="own()" [class.on]="own()" (click)="setScope(true)"
+                title="Only the workspace you're in: its tab keeps this look">Only this workspace</button>
+            </div>
+          </div>
+        }
         <div role="listbox" aria-label="Theme" class="list">
         @for (t of theme.themes; track t.id) {
-          <button role="option" class="opt" [attr.aria-selected]="t.id === theme.id()" [class.on]="t.id === theme.id()"
+          <button role="option" class="opt" [attr.aria-selected]="t.id === theme.effective()" [class.on]="t.id === theme.effective()"
             [style.--c-accent]="t.colors.accent" (click)="choose(t)">
             <div class="row">
               <span class="big">{{ t.emoji }}</span>
               <span class="name">{{ t.name }}</span>
               <span class="dot" [style.background]="t.imageColor" [title]="'Image colour ' + t.imageColor"></span>
-              @if (t.id === theme.id()) { <span class="check">✓</span> }
+              @if (t.id === theme.effective()) { <span class="check">✓</span> }
             </div>
             <div class="tag">{{ t.tagline }}</div>
-            <div class="voice" [class.live]="t.id === theme.id() && theme.voice() === 'theme'"
+            <div class="voice" [class.live]="t.id === theme.effective() && theme.voice() === 'theme'"
               [title]="theme.voice() === 'theme' ? 'Claude talks like this now' : 'Turn on Claude\u2019s voice above to have Claude talk like this'">
               <span class="vlabel">🗨 Voice</span> {{ t.voice.traits }}
               <span class="vsample">“{{ t.voice.sample }}”</span>
@@ -112,6 +123,7 @@ import type { VoiceLevel } from './theme.service';
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px #000a; }
     .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
     .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+    .setting.scope { padding: 8px 2px 2px; border-top: 1px solid var(--border); margin-top: 4px; }
     .ed { font-size: 12.5px; padding: 3px 6px; }
     .cost-hint { margin: -2px 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--muted); white-space: normal; }
     .cost-hint span { display: block; margin-top: 2px; opacity: .9; }
@@ -188,8 +200,19 @@ export class ThemePickerComponent {
   private el = inject(ElementRef<HTMLElement>);
   open = signal(false);
 
+  /** Whether the workspace on screen has a theme of its own. */
+  own = computed(() => { const a = this.agent.active(); return !!a && !!this.agent.workspaceThemes()[a.workspaceId]; });
+  setScope(own: boolean) {
+    const a = this.agent.active();
+    if (!a || own === this.own()) return;
+    // "Only this workspace" keeps today's look for it; "All workspaces" hands it back to the menu's choice.
+    this.agent.setWorkspaceTheme(a.workspaceId, own ? this.theme.effective() : null);
+  }
+
   choose(t: Theme) {
-    this.theme.set(t.id);
+    const a = this.agent.active();
+    if (a && this.own()) this.agent.setWorkspaceTheme(a.workspaceId, t.id);
+    else this.theme.set(t.id);
     this.open.set(false);
   }
 

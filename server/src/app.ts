@@ -68,7 +68,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   });
 
   app.get("/api/workspaces", (_req, res) => {
-    res.json(config.workspaces.map((w) => ({ id: w.id, name: w.name, roots: w.roots, primary: w.primary, color: w.color, task: w.task, permissionMode: w.permissionMode ?? "default" })));
+    res.json(config.workspaces.map((w) => ({ id: w.id, name: w.name, roots: w.roots, primary: w.primary, color: w.color, theme: w.theme, task: w.task, permissionMode: w.permissionMode ?? "default" })));
   });
 
   app.get("/api/workspaces/:id", (req, res) => {

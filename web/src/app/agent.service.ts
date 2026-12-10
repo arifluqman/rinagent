@@ -1,3 +1,4 @@
+import type { ThemeId } from './themes';
 import { Injectable, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
 import { WorkspaceSession } from './session';
 import { ThemeService } from './theme.service';
@@ -8,7 +9,7 @@ import { EMPTY, Observable, of } from 'rxjs';
 
 export interface WorkspaceRoot { alias: string; label: string; path: string; color?: ColorName; }
 export interface TaskInfo { name: string; branch: string; parentId: string; }
-export interface Workspace { id: string; name: string; roots: WorkspaceRoot[]; primary: string; color?: ColorName; task?: TaskInfo; permissionMode?: PermissionMode; }
+export interface Workspace { id: string; name: string; roots: WorkspaceRoot[]; primary: string; color?: ColorName; theme?: ThemeId; task?: TaskInfo; permissionMode?: PermissionMode; }
 export interface RootStatus extends WorkspaceRoot { primary: boolean; branch: string | null; detached: boolean; dirty: number; }
 export interface FileHit { alias: string; rel: string; mention: string; }
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
@@ -16,7 +17,7 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
 export const MODE_NAMES: Record<string, string> = {
   default: 'Ask first', acceptEdits: 'Accept edits', plan: 'Plan only', auto: 'Auto', dontAsk: "Don't ask", bypassPermissions: 'Bypass permissions',
 };
-export interface WorkspaceConfig { id?: string; name: string; roots: WorkspaceRoot[]; primary: string; permissionMode: PermissionMode; color?: ColorName; task?: TaskInfo; }
+export interface WorkspaceConfig { id?: string; name: string; roots: WorkspaceRoot[]; primary: string; permissionMode: PermissionMode; color?: ColorName; theme?: ThemeId; task?: TaskInfo; }
 export interface FolderEntry { name: string; path: string; isGitRepo: boolean; }
 export interface FolderListing { path: string | null; parent: string | null; isGitRepo: boolean; folders: FolderEntry[]; }
 export interface FileDiff { path: string; patch: string; added: number; removed: number; created: boolean; }
@@ -77,10 +78,24 @@ export class AgentService {
       const tokens = this.theme.autoCompactTokens();
       untracked(() => this.tabs().forEach((s) => s.send({ type: 'autocompact', tokens })));
     });
+    // Claude's voice, per tab: each workspace's own theme, or the theme menu's.
+    const sentPersona = new WeakMap<WorkspaceSession, string>();
     effect(() => {
-      const persona = this.theme.persona();
       const voiceLevel = this.theme.voiceLevel();
-      untracked(() => this.tabs().forEach((s) => s.send({ type: 'persona', persona, voiceLevel })));
+      for (const s of this.tabs()) {
+        const persona = this.theme.personaFor(this.workspaceThemes()[s.workspaceId]);
+        const key = `${persona}|${voiceLevel}`;
+        if (sentPersona.get(s) === key) continue;
+        const first = !sentPersona.has(s);
+        sentPersona.set(s, key);
+        if (!first) untracked(() => s.send({ type: 'persona', persona, voiceLevel })); // a new tab sends it when it opens
+      }
+    });
+    // The page wears the active workspace's theme.
+    effect(() => {
+      const a = this.active();
+      const own = a ? this.workspaceThemes()[a.workspaceId] ?? null : null;
+      untracked(() => this.theme.setOverride(own));
     });
     // A tab counts as watched when it's the active one and the window is visible.
     const watch = () => { const a = this.active(); this.tabs().forEach((s) => (s.watched = s === a && !document.hidden)); if (a && !document.hidden) a.unseen.set(null); };
@@ -116,7 +131,26 @@ export class AgentService {
   currentWorkspaceId() { return this.active()?.workspaceId; }
 
   // ---- tabs ----
-  private makeSession(id: string) { return new WorkspaceSession(id, { http: this.http, zone: this.zone, theme: this.theme }); }
+  private makeSession(id: string) {
+    return new WorkspaceSession(id, {
+      http: this.http, zone: this.zone, theme: this.theme,
+      persona: () => this.theme.personaFor(this.workspaceThemes()[id]),
+    });
+  }
+
+  /** Each workspace's own theme (workspaces without one aren't listed). Kept up to date by setWorkspaceList. */
+  readonly workspaceThemes = signal<Record<string, ThemeId>>({});
+  setWorkspaceList(list: Workspace[]) {
+    this.workspaceThemes.set(Object.fromEntries(list.filter((w) => w.theme).map((w) => [w.id, w.theme!])));
+  }
+  /** Gives a workspace its own theme (null = follow the theme menu), and saves it. */
+  setWorkspaceTheme(id: string, theme: ThemeId | null) {
+    this.workspaceThemes.update((m) => { const n = { ...m }; if (theme) n[id] = theme; else delete n[id]; return n; });
+    this.getWorkspace(id).subscribe((ws) => {
+      const { theme: _old, ...rest } = ws;
+      this.saveWorkspace(theme ? { ...rest, theme } : rest).subscribe();
+    });
+  }
 
   /** Opens a workspace in a tab (or goes to its tab if it's already open). */
   openTab(workspaceId: string, activate = true) {

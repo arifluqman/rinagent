@@ -9,7 +9,11 @@ import {
   AlwaysOption, ContextSize, Entry, FileHit, FileStatus, PermissionMode, RootChanges, RootStatus, SessionSummary, isOpen,
 } from './agent.service';
 
-export interface SessionDeps { http: HttpClient; zone: NgZone; theme: ThemeService }
+export interface SessionDeps {
+  http: HttpClient; zone: NgZone; theme: ThemeService;
+  /** Claude's character in this workspace ('' = none): its own theme's, or the theme menu's. */
+  persona: () => string;
+}
 
 /** What a workspace tab is doing, for its tab and the window's status. */
 export type SessionState = 'idle' | 'working' | 'needs-you' | 'done' | 'error' | 'disconnected';
@@ -120,7 +124,7 @@ export class WorkspaceSession {
     sock.onopen = () => this.deps.zone.run(() => {
       this.connected.set(true);
       this.everConnected = true;
-      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.deps.theme.autoCompactTokens(), persona: this.deps.theme.persona(), voiceLevel: this.deps.theme.voiceLevel() }));
+      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.deps.theme.autoCompactTokens(), persona: this.deps.persona(), voiceLevel: this.deps.theme.voiceLevel() }));
     });
     sock.onclose = () => this.deps.zone.run(() => {
       if (this.sock === sock) { this.connected.set(false); this.busy.set(false); }
@@ -138,7 +142,7 @@ export class WorkspaceSession {
 
   prompt(msg: { text: string; images?: PromptImage[] }) {
     // The voice goes with every message, so a change made just before sending always applies to it.
-    this.send({ type: 'prompt', text: msg.text, persona: this.deps.theme.persona(), voiceLevel: this.deps.theme.voiceLevel(), ...(msg.images?.length ? { images: msg.images } : {}) });
+    this.send({ type: 'prompt', text: msg.text, persona: this.deps.persona(), voiceLevel: this.deps.theme.voiceLevel(), ...(msg.images?.length ? { images: msg.images } : {}) });
   }
   /** Switch permission mode; works while Claude is working too. */
   setMode(mode: PermissionMode) {
