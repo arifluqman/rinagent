@@ -11,7 +11,12 @@ export interface DesktopApi {
     state: string; label: string; colors?: Record<string, string>;
     /** Notification titles in the member's manner, when Claude's voice is on. */
     voice?: { emoji: string; done: string; needsYou: string; error: string };
+    /** The page sends its own notifications (per workspace tab) with notify(). */
+    notifies?: boolean;
   }): void;
+  /** A Windows notification (shown only when RinAgent isn't focused). Clicking it calls onActivate(workspaceId). */
+  notify?(n: { title: string; body: string; workspaceId?: string }): void;
+  onActivate?(cb: (workspaceId: string) => void): void;
 }
 
 export const desktop: DesktopApi | undefined = (window as unknown as { rinagentDesktop?: DesktopApi }).rinagentDesktop;

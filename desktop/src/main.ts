@@ -22,6 +22,8 @@ interface StatusMsg {
   colors?: { accent?: string; yellow?: string; green?: string; red?: string; muted?: string; bg?: string };
   /** Notification titles in the member's manner, when Claude's voice is on. */
   voice?: { emoji?: string; done?: string; needsYou?: string; error?: string };
+  /** The page sends per-tab notifications itself (rinagent:notify), so don't notify on status changes here. */
+  notifies?: boolean;
 }
 
 /** Shape of server/src/app.ts's startServer (the server is loaded at runtime from app/server). */
@@ -242,8 +244,8 @@ ipcMain.on("rinagent:status", (_e, msg: StatusMsg) => {
   win.setProgressBar(msg.state === "working" ? 2 : -1, { mode: msg.state === "working" ? "indeterminate" : "none" });
   if (msg.state === "needs-you" && away) win.flashFrame(true);
 
-  // Notifications, only when you're not looking at RinAgent.
-  if (!away || !Notification.isSupported()) return;
+  // Notifications, only when you're not looking at RinAgent (pages with workspace tabs send their own, per tab).
+  if (msg.notifies || !away || !Notification.isSupported()) return;
   // With Claude's voice on, the page sends titles in the member's manner; the message underneath stays factual.
   const v = msg.voice && typeof msg.voice === "object" ? msg.voice : undefined;
   const title = (line: unknown, plain: string) =>
@@ -253,17 +255,25 @@ ipcMain.on("rinagent:status", (_e, msg: StatusMsg) => {
   else if (prev === "working" && msg.state === "error") notify(title(v?.error, "Claude stopped with an error"), label);
 });
 
+// A notification for one workspace tab; clicking it brings RinAgent forward on that tab.
+ipcMain.on("rinagent:notify", (_e, n: { title?: unknown; body?: unknown; workspaceId?: unknown }) => {
+  if (!win || win.isFocused() || !Notification.isSupported() || !n) return;
+  const id = typeof n.workspaceId === "string" ? n.workspaceId.slice(0, 200) : undefined;
+  notify(String(n.title ?? "RinAgent").slice(0, 120), String(n.body ?? "").slice(0, 240), id);
+});
+
 function describe(s: TabState) {
   return { idle: "", working: "Working", "needs-you": "Needs you", done: "Done", error: "Error", disconnected: "Disconnected" }[s];
 }
 
-function notify(title: string, body: string) {
+function notify(title: string, body: string, workspaceId?: string) {
   const n = new Notification({ title, body, icon: path.join(appRoot, "build", "icon.png"), silent: false });
   n.on("click", () => {
     if (!win) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+    if (workspaceId) win.webContents.send("rinagent:activate", workspaceId);
   });
   n.show();
 }

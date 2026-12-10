@@ -4,6 +4,7 @@ import { JsonPipe, NgTemplateOutlet } from '@angular/common';
 import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
+import { SessionState, WorkspaceSession } from './session';
 import { DiffViewComponent } from './diff-view.component';
 import { MarkdownPipe } from './markdown.pipe';
 import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from './panels.component';
@@ -13,7 +14,7 @@ import { WorkspaceEditorComponent } from './workspace-editor.component';
 import { TaskDialogComponent } from './task-dialog.component';
 import { API_VERSION } from './version';
 import { proposedPatch } from './proposed-patch';
-import { COLOR_EMOJI, COLOR_HEX } from './colors';
+import { COLOR_EMOJI, COLOR_HEX, ColorName } from './colors';
 import { ThemePickerComponent } from './theme-picker.component';
 import { ThemeService } from './theme.service';
 import { setupTabStatus } from './tab-status';
@@ -39,22 +40,50 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     @if (wsColor()) { <div class="stripe" [style.background]="wsColor()" aria-hidden="true"></div> }
     <header>
       <span class="logo"><span class="star" aria-hidden="true">✻</span> <span class="word" [style.--logo]="logoGradient">RinAgent</span></span><span class="by" title="RinAgent, made by @heyakariin">@heyakariin</span>
-      <select [ngModel]="workspaceId()" (ngModelChange)="open($event)" [disabled]="agent.busy()">
-        @for (w of ordered(); track w.id) {
-          <option [value]="w.id">{{ w.task ? '\u00a0\u00a0\u00a0⎇ ' : '' }}{{ w.color ? emoji[w.color] + ' ' : '' }}{{ w.task ? w.task.name : w.name }}</option>
+      <div class="wtabs" role="tablist" aria-label="Open workspaces">
+        @for (s of agent.tabs(); track s; let i = $index) {
+          @let w = wsOf(s.workspaceId);
+          <div class="wtab" role="tab" [class.on]="s === agent.active()" [attr.aria-selected]="s === agent.active()"
+            [attr.data-state]="s.state()" tabindex="0" [style.--wcolor]="w?.color ? colorVar(w.color) : null"
+            (click)="agent.activate(s)" (keydown.enter)="agent.activate(s)" (auxclick)="$event.button === 1 && closeTab(s)"
+            draggable="true" (dragstart)="dragTab = s" (dragover)="$event.preventDefault()" (drop)="dropTab(i)"
+            [title]="tabTitle(s, i)">
+            <span class="st" [attr.data-s]="s.state()" aria-hidden="true">{{ stateMark(s.state()) }}</span>
+            <span class="nm">{{ w?.task ? '⎇ ' : '' }}{{ tabName(s.workspaceId) }}</span>
+            @if (s.state() === 'working' && s.busySince()) { <span class="tm">{{ elapsedOf(s) }}</span> }
+            @if (s === agent.active()) {
+              <button class="ic" (click)="$event.stopPropagation(); editing.set(s.workspaceId)" [disabled]="s.busy()"
+                [title]="s.busy() ? 'Wait for Claude to finish before changing folders' : 'Change this workspace\u2019s folders'" aria-label="Edit workspace">✎</button>
+            }
+            <button class="ic x" (click)="$event.stopPropagation(); closeTab(s)" [attr.aria-label]="'Close ' + tabName(s.workspaceId)"
+              title="Close tab (middle-click works too)">✕</button>
+          </div>
         }
-      </select>
-      <button (click)="editing.set(workspaceId())" [disabled]="!workspaceId() || agent.busy()" title="Change folders">Edit</button>
-      <button (click)="editing.set('')" [disabled]="agent.busy()" title="New workspace">+ New</button>
-      @if (current() && !current()!.task) {
-        <button (click)="creatingTask.set(true)" [disabled]="agent.busy()" title="New branch + worktree in each repo">+ Task</button>
-      }
+      </div>
+      <div class="plus-wrap">
+        <button class="plus" (click)="$event.stopPropagation(); plusOpen.set(!plusOpen())" [attr.aria-expanded]="plusOpen()"
+          title="Open another workspace, or make a new one" aria-label="Open a workspace">＋</button>
+        @if (plusOpen()) {
+          <div class="plus-menu" role="menu" (click)="$event.stopPropagation()">
+            @for (w of closedWorkspaces(); track w.id) {
+              <button role="menuitem" (click)="plusOpen.set(false); open(w.id)" [class.task]="!!w.task">
+                {{ w.task ? '⎇ ' + w.task.name : w.name }}</button>
+            } @empty { <span class="muted">Every workspace is open.</span> }
+            <hr />
+            <button role="menuitem" (click)="plusOpen.set(false); editing.set('')">New workspace…</button>
+            @if (current() && !current()!.task) {
+              <button role="menuitem" (click)="plusOpen.set(false); creatingTask.set(true)"
+                title="A new branch + worktree in each repo, so Claude can work on it separately">New task from {{ current()!.name }}…</button>
+            }
+          </div>
+        }
+      </div>
       <span class="spacer"></span>
       <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
         Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
       </button>
       <button (click)="panel.set('history')" [disabled]="!workspaceId() || agent.busy()" title="Open an earlier conversation">History</button>
-      <button (click)="agent.newSession()" [disabled]="agent.busy()" title="Start a fresh conversation">New session</button>
+      <button (click)="agent.newSession()" [disabled]="agent.busy() || !agent.active()" title="Start a fresh conversation">New session</button>
       <button (click)="panel.set('help')" title="How to use RinAgent">? Help</button>
       <button (click)="theme.focus.set(true)" title="Focus mode: hide these bars so the conversation gets the room (Ctrl+Shift+F)" aria-label="Focus mode">⤢</button>
       @if (twentyFive()) {
@@ -63,6 +92,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       <app-theme-picker />
     </header>
 
+    @if (agent.active()) {
     <div class="subbar">
       <div class="roots">
         @for (r of agent.roots(); track r.alias) {
@@ -89,6 +119,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       <span class="model">{{ agent.model() }}</span>
       <span class="dot" [class.on]="agent.connected()" [title]="agent.connected() ? 'Connected' : 'Not connected to the RinAgent server'"></span>
     </div>
+    }
 
     @if (theme.focus()) {
       <div class="unfocus">
@@ -138,6 +169,14 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             <p class="greet-line">{{ greeting() }}</p>
             <p class="hint">Use <b>&#64;</b> to point at a file in any of this workspace's folders, or paste a screenshot.
               New here? Click <b>? Help</b> at the top right.</p>
+          </div>
+        } @else if (workspaces().length) {
+          <div class="greet">
+            <p class="greet-line">No workspace open.</p>
+            <div class="open-list">
+              @for (w of ordered(); track w.id) { <button (click)="open(w.id)">{{ w.task ? '⎇ ' + w.task.name : w.name }}</button> }
+            </div>
+            <p class="hint">Open one, or several: each gets its own tab, and they can all work at once.</p>
           </div>
         } @else { <p class="hint">Set up a workspace to begin.</p> }
       }
@@ -328,6 +367,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       }
     </main>
 
+    @if (agent.active()) {
     <footer [style.--ws]="wsColor() || 'var(--border)'" [class.colored]="!!wsColor()">
       @if (current()) {
         <span class="target" title="Your message goes to this {{ current()!.task ? 'task' : 'workspace' }}">
@@ -367,6 +407,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         <button class="stop" (click)="agent.interrupt()">Stop (Esc)</button>
       }
     </footer>
+    }
 
     @if (editing() !== null) {
       <app-workspace-editor [workspaceId]="editing() || undefined" [canCancel]="workspaces().length > 0"
@@ -459,6 +500,37 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .pick-foot .muted { flex: 1; }
     .open-msg { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 31; padding: 8px 14px; border-radius: 8px;
       background: var(--panel); border: 1px solid var(--red); color: var(--text); font-size: 13px; max-width: 90vw; }
+    .wtabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: thin; flex: 0 1 auto; padding: 2px 0; }
+    .wtab { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--border); background: transparent; color: var(--muted); white-space: nowrap; font-size: 13px;
+      box-shadow: inset 0 -2px 0 var(--wcolor, transparent); flex: 0 0 auto; max-width: 240px; }
+    .wtab:hover { color: var(--text); background: color-mix(in srgb, var(--panel) 60%, transparent); }
+    .wtab.on { color: var(--heading); background: var(--panel); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+    .wtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wtab .nm { overflow: hidden; text-overflow: ellipsis; }
+    .wtab .tm { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--accent); }
+    .wtab .st { width: 12px; text-align: center; font-size: 11px; line-height: 1; }
+    .wtab .st[data-s="idle"] { color: var(--muted); opacity: .45; }
+    .wtab .st[data-s="working"] { color: var(--accent); display: inline-block; animation: spin 1.6s linear infinite; }
+    .wtab .st[data-s="needs-you"] { color: var(--yellow); animation: pulse-dot 1.2s ease-in-out infinite; }
+    .wtab .st[data-s="done"] { color: var(--green); }
+    .wtab .st[data-s="error"], .wtab .st[data-s="disconnected"] { color: var(--red); }
+    .wtab[data-state="needs-you"]:not(.on) { border-color: var(--yellow); }
+    @keyframes pulse-dot { 50% { opacity: .35; } }
+    .wtab .ic { padding: 0 5px; border: none; background: transparent; font-size: 11px; color: var(--muted); line-height: 18px; }
+    .wtab .ic:hover:not(:disabled) { color: var(--text); background: var(--border); }
+    .wtab .x { visibility: hidden; }
+    .wtab:hover .x, .wtab.on .x, .wtab:focus-within .x { visibility: visible; }
+    .plus-wrap { position: relative; flex: 0 0 auto; }
+    .plus { padding: 2px 9px; font-size: 14px; }
+    .plus-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 230px; max-height: 60vh; overflow: auto;
+      display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); }
+    .plus-menu button { text-align: left; border: none; background: transparent; padding: 6px 10px; white-space: nowrap; }
+    .plus-menu button:hover { background: var(--border); }
+    .plus-menu button.task { padding-left: 22px; font-size: 12.5px; }
+    .plus-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; }
+    .plus-menu .muted { padding: 6px 10px; font-size: 12.5px; }
+    .open-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
     .who { align-self: center; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
     .hint, .muted { color: var(--muted); }
     .user { color: var(--muted); white-space: pre-wrap; border-left: 2px solid var(--accent); padding-left: 10px; }
@@ -560,6 +632,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     '(document:keydown.escape)': 'agent.busy() && agent.interrupt()',
     '(document:keydown)': 'onKey($event)',
     '(document:keydown.control.shift.f)': 'toggleFocus($event)',
+    '(document:click)': 'plusOpen.set(false)',
     '[class.docked]': "!!panel() && theme.dock() === 'dock'",
     '[class.focus]': 'theme.focus()',
     '[style.--dock-w.px]': 'theme.dockWidth()',
@@ -577,7 +650,34 @@ export class AppComponent {
   /** "D:\\work\\app\\x.ts" → "x.ts" */
   baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
   workspaces = signal<Workspace[]>([]);
-  workspaceId = signal('');
+  /** The active tab's workspace ('' when no tab is open). */
+  workspaceId = computed(() => this.agent.active()?.workspaceId ?? '');
+  plusOpen = signal(false);
+  dragTab?: WorkspaceSession;
+  wsOf = (id: string) => this.workspaces().find((w) => w.id === id);
+  tabName = (id: string) => { const w = this.wsOf(id); return w ? (w.task ? w.task.name : w.name) : 'Workspace'; };
+  colorVar = (c: string) => COLOR_HEX[c as ColorName] ?? 'var(--accent)';
+  /** Workspaces without a tab, for the ＋ menu (each main workspace followed by its tasks). */
+  closedWorkspaces = computed(() => this.ordered().filter((w) => !this.agent.tabs().some((t) => t.workspaceId === w.id)));
+  stateMark = (s: SessionState) => ({ idle: '●', working: '✻', 'needs-you': '!', done: '✓', error: '✗', disconnected: '⚠' })[s];
+  private stateWords: Record<SessionState, string> = {
+    idle: 'Idle', working: 'Claude is working', 'needs-you': 'Needs you: approve a change or answer a question', done: 'Finished while you were away',
+    error: 'Stopped with an error while you were away', disconnected: 'Disconnected from RinAgent',
+  };
+  tabTitle(s: WorkspaceSession, i: number) {
+    return `${this.tabName(s.workspaceId)}: ${this.stateWords[s.state()]}${i < 9 ? ` (Alt+${i + 1})` : ''}`;
+  }
+  /** Seconds tick for the tabs' timers, only while something is working. */
+  private secTick = signal(Date.now());
+  elapsedOf(s: WorkspaceSession) {
+    const secs = Math.max(0, Math.floor((this.secTick() - s.busySince()) / 1000));
+    return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  }
+  closeTab(s: WorkspaceSession) {
+    if (s.busy() && !confirm(`Claude is still working in ${this.tabName(s.workspaceId)}. Close the tab and stop it?`)) return;
+    this.agent.closeTab(s);
+  }
+  dropTab(to: number) { if (this.dragTab) this.agent.moveTab(this.dragTab, to); this.dragTab = undefined; }
   /** One-line tool summary with paths shortened to alias:relative, e.g. be:Controllers/MemberController.cs */
   summary = (name: string, input: any) => {
     let text = toolSummary(name, input);
@@ -731,6 +831,17 @@ export class AppComponent {
    * and for a moment after a card appears, so a key pressed just then doesn't answer it by accident.
    */
   onKey(ev: KeyboardEvent) {
+    // Tabs: Alt+1…9 everywhere; Ctrl+Tab / Ctrl+Shift+Tab where the browser lets the page have it (the desktop app).
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-9]$/.test(ev.key)) {
+      const s = this.agent.tabs()[+ev.key - 1];
+      if (s) { ev.preventDefault(); this.agent.activate(s); }
+      return;
+    }
+    if (ev.ctrlKey && ev.key === 'Tab') {
+      const list = this.agent.tabs(), i = list.indexOf(this.agent.active()!);
+      if (list.length > 1) { ev.preventDefault(); this.agent.activate(list[(i + (ev.shiftKey ? -1 : 1) + list.length) % list.length]); }
+      return;
+    }
     if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
     const key = ev.key.toLowerCase();
     if (key !== 'a' && key !== 'd') return;
@@ -759,10 +870,7 @@ export class AppComponent {
   });
 
   /** Title + icon of the browser tab: Working / Needs you / Done … */
-  tabState = setupTabStatus(computed(() => {
-    const w = this.current();
-    return w ? (w.task ? w.task.name : w.name) : '';
-  }));
+  tabState = setupTabStatus((id) => this.tabName(id));
 
   /** Empty conversation: a greeting (in the member's manner with the voice on) over a faint pattern of her motif. */
   greeting = computed(() => GREETING[(this.theme.persona() || 'normal') as keyof typeof GREETING]);
@@ -805,6 +913,7 @@ export class AppComponent {
   });
 
   constructor() {
+    setInterval(() => { if (this.agent.tabs().some((s) => s.busy())) this.secTick.set(Date.now()); }, 1000);
     // While Claude works: count seconds, and shuffle the phrases once per run so each run feels different.
     effect((onCleanup) => {
       if (!this.agent.busy()) return;
@@ -815,7 +924,7 @@ export class AppComponent {
       onCleanup(() => clearInterval(timer));
     });
     this.checkServer();
-    this.reload(localStorage.getItem('rinagent.workspace'));
+    this.restoreTabs();
     // keep the transcript scrolled to the bottom
     effect(() => {
       this.agent.entries();
@@ -823,12 +932,24 @@ export class AppComponent {
     });
   }
 
-  private reload(preferId?: string | null) {
+  /** Reloads the workspace list, and closes tabs whose workspace was deleted. */
+  private refreshList(then?: (list: Workspace[]) => void) {
     this.agent.workspaces().subscribe((list) => {
       this.workspaces.set(list);
-      const pick = list.find((w) => w.id === preferId) ?? list[0];
-      if (pick) this.open(pick.id);
-      else { this.workspaceId.set(''); this.editing.set(''); } // first run: ask for folders
+      for (const t of this.agent.tabs()) if (!list.some((w) => w.id === t.workspaceId)) this.agent.closeTab(t);
+      then?.(list);
+    });
+  }
+
+  /** On startup: reopen the tabs from last time (or the first workspace); first run: ask for folders. */
+  private restoreTabs() {
+    this.refreshList((list) => {
+      if (!list.length) { this.editing.set(''); return; }
+      const saved = this.agent.savedTabs();
+      const ids = saved.ids.filter((id) => list.some((w) => w.id === id));
+      if (!ids.length) ids.push((list.find((w) => w.id === saved.active) ?? list[0]).id);
+      for (const id of ids) this.agent.openTab(id, false);
+      this.agent.openTab(ids.includes(saved.active ?? '') ? saved.active! : ids[0]);
     });
   }
 
@@ -854,20 +975,17 @@ export class AppComponent {
 
   taskClosed(id: string | null) {
     this.creatingTask.set(false);
-    if (id) this.reload(id);
+    if (id) this.refreshList(() => this.agent.openTab(id));
   }
 
   editorClosed(result: string | null) {
     this.editing.set(null);
     if (result === null) return; // cancelled
-    this.reload(result || null); // saved → reopen it (picks up new folders); deleted → first remaining
+    // saved → its tab reconnects (picks up new folders); deleted ('') → its tab closes
+    this.refreshList(() => { if (result) this.agent.reopenTab(result); });
   }
 
-  open(id: string) {
-    this.workspaceId.set(id);
-    localStorage.setItem('rinagent.workspace', id);
-    this.agent.open(id);
-  }
+  open(id: string) { this.agent.openTab(id); }
 }
 
 interface FoldGroup { entries: Entry[]; summary: string; added: number; removed: number; failed: number }

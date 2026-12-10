@@ -1,4 +1,5 @@
-import { DestroyRef, Signal, computed, effect, inject, signal } from '@angular/core';
+import { Signal, computed, effect, inject, untracked } from '@angular/core';
+import type { WorkspaceSession } from './session';
 import { AgentService } from './agent.service';
 import { ThemeService } from './theme.service';
 import { desktop } from './desktop';
@@ -7,66 +8,64 @@ import { NOTIFY } from './nightcord';
 export type TabState = 'idle' | 'working' | 'needs-you' | 'done' | 'error' | 'disconnected';
 
 /**
- * Shows what Claude is doing in the browser tab, so you can tell from another tab or window:
- *   title   "✻ Working — Claims status column", "● Needs you — …", "✓ Done — …"
- *   icon    the theme's emoji with a coloured status dot
- * "Done" / "Error" stay until you come back to the tab.
+ * The window's status, from every open workspace tab: the most urgent one wins (needs you > working > error > done).
+ *   browser tab   title "● Needs you — Billing", and the theme's emoji with a coloured dot as the icon
+ *   desktop app   the same on the taskbar icon, and a Windows notification per workspace tab when one finishes,
+ *                 needs you or fails while you're elsewhere (clicking it opens that tab)
  * Call once from a component's constructor (it needs an injection context).
  */
-export function setupTabStatus(workspaceLabel: Signal<string>): Signal<TabState> {
+export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<TabState> {
   const agent = inject(AgentService);
   const theme = inject(ThemeService);
+  const order: TabState[] = ['needs-you', 'working', 'error', 'done', 'disconnected', 'idle'];
 
-  const unseen = signal<'done' | 'error' | null>(null);
-  const wasConnected = signal(false);
-
-  const needsYou = computed(() =>
-    agent.entries().some((e) => (e.kind === 'permission' && !e.answered) || (e.kind === 'question' && !e.answers)));
-
-  // When a run finishes while the tab is in the background, remember it until the user returns.
-  let wasBusy = false;
-  effect(() => {
-    const busy = agent.busy();
-    if (wasBusy && !busy && document.hidden) {
-      const last = agent.entries().at(-1);
-      const failed = last?.kind === 'error' || (last?.kind === 'done' && last.isError);
-      unseen.set(failed ? 'error' : 'done');
-    }
-    wasBusy = busy;
+  /** The tab that decides the window's status. */
+  const lead = computed<WorkspaceSession | null>(() => {
+    const tabs = agent.tabs();
+    for (const s of order) { const hit = (agent.active()?.state() === s ? agent.active() : null) ?? tabs.find((t) => t.state() === s); if (hit) return hit; }
+    return null;
   });
-  effect(() => { if (agent.connected()) wasConnected.set(true); });
-
-  const onVisible = () => { if (!document.hidden) unseen.set(null); };
-  document.addEventListener('visibilitychange', onVisible);
-  window.addEventListener('focus', onVisible);
-  inject(DestroyRef).onDestroy(() => {
-    document.removeEventListener('visibilitychange', onVisible);
-    window.removeEventListener('focus', onVisible);
-  });
-
-  const state = computed<TabState>(() => {
-    if (wasConnected() && !agent.connected()) return 'disconnected';
-    if (needsYou()) return 'needs-you';
-    if (agent.busy()) return 'working';
-    return unseen() ?? 'idle';
-  });
+  const state = computed<TabState>(() => lead()?.state() ?? 'idle');
 
   effect(() => {
     const s = state();
-    const label = workspaceLabel();
+    const who = lead();
+    const label = who && s !== 'idle' ? nameOf(who.workspaceId) : agent.active() ? nameOf(agent.active()!.workspaceId) : '';
     const prefix: Record<TabState, string> = {
       idle: '', working: '✻ Working', 'needs-you': '● Needs you', done: '✓ Done', error: '✗ Error', disconnected: '⚠ Disconnected',
     };
+    const others = agent.tabs().filter((t) => t !== who && t.state() === 'working').length;
     // Status first, so it's still readable when the tab is narrow.
-    document.title = s === 'idle' ? (label ? `${label} — RinAgent` : 'RinAgent') : `${prefix[s]} — ${label || 'RinAgent'}`;
+    document.title = s === 'idle' ? (label ? `${label} — RinAgent` : 'RinAgent')
+      : `${prefix[s]} — ${label || 'RinAgent'}${others ? ` (+${others} working)` : ''}`;
     setFavicon(theme.current().emoji, theme.current().colors, s);
-    // Desktop app: same status on the taskbar icon, plus Windows notifications when you're elsewhere.
     const c = theme.current().colors;
-    // With Claude's voice on, the notification titles are in the member's manner (the text underneath stays factual).
-    const id = theme.flair() as keyof typeof NOTIFY | '';
-    const voice = id ? { emoji: theme.current().emoji, ...NOTIFY[id] } : undefined;
-    desktop?.setStatus({ state: s, label: label || 'RinAgent', colors: { accent: c.accent, yellow: c.yellow, green: c.green, red: c.red, muted: c.muted, bg: c.bg }, voice });
+    // Desktop: taskbar status; this page sends the notifications itself, per tab (notifies: true).
+    desktop?.setStatus({ state: s, label: label || 'RinAgent', colors: { accent: c.accent, yellow: c.yellow, green: c.green, red: c.red, muted: c.muted, bg: c.bg }, notifies: true });
   });
+
+  // Desktop notifications, per workspace tab: when one finishes, needs you, or fails.
+  const last = new Map<WorkspaceSession, TabState>();
+  effect(() => {
+    const tabs = agent.tabs();
+    for (const s of tabs) {
+      const now = s.state(), prev = last.get(s);
+      last.set(s, now);
+      if (!desktop?.notify || prev === undefined || prev === now) continue;
+      untracked(() => {
+        const id = theme.flair() as keyof typeof NOTIFY | '';
+        const v = id ? NOTIFY[id] : undefined;
+        const title = (line: string | undefined, plain: string) => (line ? `${theme.current().emoji} ${line}` : plain);
+        const name = nameOf(s.workspaceId);
+        if (now === 'needs-you') desktop!.notify!({ title: title(v?.needsYou, 'Claude needs you'), body: `${name}: approve a change or answer a question.`, workspaceId: s.workspaceId });
+        else if (prev === 'working' && (now === 'done' || now === 'idle')) desktop!.notify!({ title: title(v?.done, 'Claude is done'), body: name, workspaceId: s.workspaceId });
+        else if (prev === 'working' && now === 'error') desktop!.notify!({ title: title(v?.error, 'Claude stopped with an error'), body: name, workspaceId: s.workspaceId });
+      });
+    }
+    for (const s of [...last.keys()]) if (!tabs.includes(s)) last.delete(s);
+  });
+  // Clicking a notification opens that workspace's tab.
+  desktop?.onActivate?.((id) => { const s = agent.tabs().find((t) => t.workspaceId === id); if (s) agent.activate(s); });
 
   return state;
 }

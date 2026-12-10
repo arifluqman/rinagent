@@ -115,14 +115,67 @@ export class AgentService {
   /** The open workspace's id (for requests made outside this service). */
   currentWorkspaceId() { return this.active()?.workspaceId; }
 
-  /** Shows a workspace in the current tab (step 1: one tab, replaced when you switch). */
-  open(workspaceId: string) {
-    const old = this.active();
-    const s = new WorkspaceSession(workspaceId, { http: this.http, zone: this.zone, theme: this.theme });
-    this.tabs.update((l) => [...l.filter((t) => t !== old), s]);
-    this.active.set(s);
-    old?.close();
+  // ---- tabs ----
+  private makeSession(id: string) { return new WorkspaceSession(id, { http: this.http, zone: this.zone, theme: this.theme }); }
+
+  /** Opens a workspace in a tab (or goes to its tab if it's already open). */
+  openTab(workspaceId: string, activate = true) {
+    let s = this.tabs().find((t) => t.workspaceId === workspaceId);
+    if (!s) {
+      s = this.makeSession(workspaceId);
+      this.tabs.update((l) => [...l, s!]);
+      s.connect();
+    }
+    if (activate) this.active.set(s);
+    this.saveTabs();
+  }
+
+  activate(s: WorkspaceSession) { this.active.set(s); this.saveTabs(); }
+
+  /** Closes a tab; the one next to it becomes active. Its Claude Code stops. */
+  closeTab(s: WorkspaceSession) {
+    const list = this.tabs();
+    const i = list.indexOf(s);
+    if (i < 0) return;
+    const rest = list.filter((t) => t !== s);
+    this.tabs.set(rest);
+    if (this.active() === s) this.active.set(rest[i] ?? rest[i - 1] ?? null);
+    s.close();
+    this.saveTabs();
+  }
+
+  /** A workspace's folders changed: give its tab a fresh connection, in the same place. */
+  reopenTab(workspaceId: string) {
+    const old = this.tabs().find((t) => t.workspaceId === workspaceId);
+    if (!old) return this.openTab(workspaceId);
+    const s = this.makeSession(workspaceId);
+    this.tabs.update((l) => l.map((t) => (t === old ? s : t)));
+    if (this.active() === old) this.active.set(s);
+    old.close();
     s.connect();
+  }
+
+  moveTab(s: WorkspaceSession, to: number) {
+    const rest = this.tabs().filter((t) => t !== s);
+    rest.splice(Math.max(0, Math.min(to, rest.length)), 0, s);
+    this.tabs.set(rest);
+    this.saveTabs();
+  }
+
+  /** The tabs that were open last time (workspace ids, in order) and the active one. */
+  savedTabs(): { ids: string[]; active: string | null } {
+    try {
+      const v = JSON.parse(localStorage.getItem('rinagent.tabs') ?? '[]');
+      return { ids: Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [], active: localStorage.getItem('rinagent.workspace') };
+    } catch { return { ids: [], active: null }; }
+  }
+
+  private saveTabs() {
+    try {
+      localStorage.setItem('rinagent.tabs', JSON.stringify(this.tabs().map((t) => t.workspaceId)));
+      const a = this.active();
+      if (a) localStorage.setItem('rinagent.workspace', a.workspaceId);
+    } catch { /* storage unavailable: tabs just won't be remembered */ }
   }
 
   prompt(msg: { text: string; images?: PromptImage[] }) { this.active()?.prompt(msg); }
