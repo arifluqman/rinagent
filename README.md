@@ -48,6 +48,11 @@ descriptions and lines are original, and member names are used only to say which
 
 - **Several repos in one session.** Claude starts in the workspace's primary folder; the others are added as extra working directories.
 - **Folder picker.** Create and edit workspaces in the app; saved to `workspaces.json`.
+- **Workspace tabs.** Several workspaces open at once, each with its own WebSocket and Claude Code process
+  (`web/src/app/session.ts`; `agent.service.ts` keeps the tab list and exposes the active one). Tabs show live status;
+  the window title, favicon and taskbar show the most urgent tab, and the desktop app notifies per tab
+  (`rinagent:notify` → clicking sends `rinagent:activate`). Tabs that share a repo folder (same path or nested; compared
+  in `clashes.ts`) get a warning, and sending while the other is busy asks first. A workspace can have its own `theme`.
 - **Branch bar.** Current branch and changed-file count per repo, updated live (worktree-safe).
 - **@-mentions.** Fuzzy file search across all repos (`@fe:src/app/...`, `@be:Controllers/...`). The file list (`fileIndex.ts`) is built
   on first use, refreshed in the background when older than 60 s, after each Claude run, and on demand
@@ -186,6 +191,8 @@ with no workspaces and asks you to set one up. [`workspaces.example.json`](works
 ```
 
 - `permissionMode`: `default` (ask for edits and commands), `acceptEdits` (auto-approve edits), `plan` (read-only) or `auto`.
+- Optional `color` (stripe and tab colour: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `brown`, `grey`) and
+  `theme` (`kanade`, `mafuyu`, `ena`, `mizuki`; unset = the theme menu's choice).
 - Task workspaces also have `"task": { "name", "branch", "parentId" }`, and their root paths point at worktrees
   (`<repo>.worktrees/<task-slug>` next to each repo).
 
@@ -211,8 +218,10 @@ server/src/
   folders.ts                    folder browser (drives on Windows)
   config.ts                     workspaces.json load/save/validate
 web/src/app/
-  app.component.ts              header, branch bar, transcript, permission cards
-  agent.service.ts              WebSocket client + state (signals), REST calls
+  app.component.ts              header and workspace tabs, branch bar, transcript, permission cards
+  agent.service.ts              open tabs, the active tab's state for the page, REST calls
+  session.ts                    one open workspace: its WebSocket, conversation and status
+  clashes.ts                    open workspaces that share a repo folder
   mention-input.component.ts    prompt box with @ autocomplete
   diff-view.component.ts        unified diff renderer with line numbers
   markdown.pipe.ts              marked → HTML (sanitized by Angular), code highlighting, in-page anchor links
@@ -226,7 +235,7 @@ web/src/app/
   themes.ts, theme.service.ts   the four theme palettes, font and diff-layout settings, applying/remembering them
   colors.ts                     named workspace/chip colours, chip colour fallback
   theme-picker.component.ts     theme menu in the header
-  tab-status.ts                 browser tab title + favicon status
+  tab-status.ts                 window title, favicon, taskbar status and per-tab notifications
   panels.component.ts           Changes / History / Help drawers
   workspace-editor.component.ts create/edit workspace, finish task
   folder-picker.component.ts    folder browser dialog

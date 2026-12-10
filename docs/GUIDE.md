@@ -13,6 +13,7 @@ You type what you want, Claude reads and edits the code, and you approve each ch
 6. [Approve changes, answer questions](#6-approve-changes-answer-questions)
 7. [Review what changed](#7-review-what-changed)
 8. [Work on a task in its own branch](#8-work-on-a-task-in-its-own-branch)
+   - [Several workspaces at once (tabs)](#several-workspaces-at-once-tabs)
 9. [Continue an earlier conversation](#9-continue-an-earlier-conversation)
 10. [Reading the screen](#10-reading-the-screen)
 11. [Change the theme and appearance](#11-change-the-theme-and-appearance)
@@ -115,7 +116,11 @@ A **workspace** is a set of folders Claude is allowed to work in, usually your f
      on and off at any time with the **Auto** switch next to the message box (see [section 6](#6-approve-changes-answer-questions)).
 7. Click **Save**.
 
-Need another folder, e.g. a shared library? Click **+ Add folder**. To change a workspace later, pick it in the dropdown and click **Edit**.
+8. Pick a **Theme** (optional). **Default** follows the theme menu. Pick a member to have this workspace always look like
+   that, and, with **Claude's voice** on, to have Claude talk like her here. Handy for telling workspaces apart.
+
+Need another folder, e.g. a shared library? Click **+ Add folder**. To change a workspace later, open its tab and click
+the **✎** on it.
 
 ---
 
@@ -290,13 +295,14 @@ folders**, so you can switch between tasks, or run two at once, without them get
 
 **Start a task**
 
-1. Pick your main workspace in the dropdown.
-2. Click **+ Task**, type a name (e.g. `claims status column`) and choose a prefix (`feature/`, `bugfix/`, `hotfix/`).
+1. Open your main workspace's tab.
+2. Click **＋** at the end of the tabs and choose **New task from …**. Type a name (e.g. `claims status column`) and choose a prefix (`feature/`, `bugfix/`, `hotfix/`).
 3. Check the preview. It shows the branch name and where the folders will be created. Click **Create task**.
 
-The task appears in the dropdown under its workspace with a **⎇**, and the top bar shows the new branch. Each task gets
+The task opens in its own tab, marked **⎇**, and the top bar shows the new branch. Each task gets
 its own colour automatically, different from its workspace and the other tasks, so the stripe and the **Typing into …** tag
-make it obvious which task you're about to message. You can change the colour in the task's **Edit**.
+make it obvious which task you're about to message. You can change the colour with the **✎** on the task's tab. A task starts
+with its workspace's theme, if that has one.
 
 **Good to know**
 
@@ -307,10 +313,49 @@ make it obvious which task you're about to message. You can change the colour in
 **Finish a task**
 
 1. Commit your work on the task branch, then merge it or open a pull request as usual.
-2. Select the task, click **Edit**, then **Finish task**.
+2. Open the task's tab, click its **✎**, then **Finish task**.
 
 The task's folders are removed. **The branch and its commits are kept.** If something is still uncommitted, RinAgent
 warns you first. Commit it, or choose **Remove anyway** to throw it away.
+
+### Several workspaces at once (tabs)
+
+Each open workspace (or task) has a **tab** at the top. Claude can work in several tabs at the same time: start something
+in one, switch to another and carry on there. Each tab keeps its own conversation.
+
+- **Open another:** click **＋** at the end of the tabs and pick a workspace. **New workspace…** and **New task from …** are
+  in the same menu.
+- **Switch:** click a tab, or press **Alt + 1** to **Alt + 9**. In the desktop app, **Ctrl + Tab** and **Ctrl + Shift + Tab**
+  work too.
+- **Close:** the **✕** on the tab, or middle-click it. If Claude is still working there, RinAgent asks first. Drag tabs to
+  reorder them. Your open tabs come back the next time you start RinAgent.
+
+Each tab shows what Claude is doing there:
+
+| Tab shows | It means |
+|---|---|
+| **●** (grey) | Nothing going on |
+| **✻** and a timer | Claude is working, for that long |
+| **!** (yellow) | Claude needs you: an approval or a question |
+| **✓** | Finished while you were in another tab. Clears when you open it |
+| **✗** | Stopped with an error while you were in another tab |
+| **⚠** (red) | Disconnected from RinAgent |
+| **⚠** (yellow, after the name) | This tab shares a folder with another open tab (see below) |
+
+The window title, the tab icon and the desktop app's taskbar icon show the most urgent tab, e.g. **● Needs you — Billing**.
+In the desktop app each tab notifies you on its own, and clicking the notification opens that tab.
+
+**Two tabs on the same repo.** If two open tabs use the same folder (or one inside the other), a yellow bar tells you which.
+Claude in both tabs could then edit the same files and undo each other's work. If you send a message while Claude is busy in
+the other tab, RinAgent asks **Send anyway?** first. To work on two things in one repo safely, use a **task** instead: it has
+its own branch in its own folder, so it never clashes. **✕** hides the bar until the tabs change.
+
+**Memory.** Each tab you've sent a message in keeps its own Claude running in the background, roughly 150–300 MB each. Past
+four tabs, the **＋** menu reminds you. Close tabs you're not using if your computer slows down.
+
+**Themes per workspace.** Give a workspace its own theme in its settings (**✎**), or in the theme menu choose **Theme for:
+Only this workspace**. Switching tabs then crossfades between them, and the tab shows the member's emoji. Workspaces without
+their own theme follow the theme menu. Claude's voice on/off and its strength apply to every tab.
 
 ---
 
@@ -325,7 +370,8 @@ Click **New session** to start fresh. Claude forgets the conversation, but not y
 
 ## 10. Reading the screen
 
-**Top row:** workspace dropdown · **Edit** · **+ New** · **+ Task** · **Changes** · **History** · **New session** · **? Help**
+**Top row:** one tab per open workspace (with **✎** to edit the active one) · **＋** to open more · **Changes** · **History** · **New session** · **? Help**
+(see [Several workspaces at once](#several-workspaces-at-once-tabs))
 
 **Coloured stripe** (very top, if the workspace has a colour) and the **Typing into …** tag above the message box: which
 workspace or task your next message goes to.
@@ -352,6 +398,8 @@ Hover over a chip to see the full folder path.
 | **✓ Done** — *workspace* | Claude finished while you were away (clears when you come back) |
 | **✗ Error** — *workspace* | The run ended with an error |
 | **⚠ Disconnected** | RinAgent stopped (see [Troubleshooting](#13-troubleshooting)) |
+
+With several tabs open, the title shows the most urgent one, plus how many others are working, e.g. **✻ Working — Billing (+1 working)**.
 
 The tab icon shows your theme's emoji with a coloured dot for the same states.
 
@@ -419,13 +467,14 @@ At the top of the menu are these settings:
 | Setting | Choices |
 |---|---|
 | **Text font** | **Regular** (default): an easy-to-read font for text, with code, file paths and branch names in monospace. **Monospace**: everything in a code font, like a terminal. |
-| **Claude's voice** | **Off** (default), or **Like Kanade / Mafuyu / Ena / Mizuki**: just for fun, Claude chats in the manner of your theme's member (Kanade gentle and quietly determined, Mafuyu flat and deadpan, Ena dramatic and opinionated, Mizuki cheerful and teasing), and its replies get the member's emoji. Only the tone of chat changes: code, files, commit messages, plans and warnings stay normal. It follows the theme, and a change applies from your next message in the same conversation. Each theme card in the menu describes its voice, with a sample line. |
+| **Claude's voice** | **Off** (default), or **Like Kanade / Mafuyu / Ena / Mizuki**: just for fun, Claude chats in the manner of your theme's member (Kanade gentle and quietly determined, Mafuyu flat and deadpan, Ena dramatic and opinionated, Mizuki cheerful and teasing), and its replies get the member's emoji. Only the tone of chat changes: code, files, commit messages, plans and warnings stay normal. It follows the theme (each workspace's own theme, if it has one), and a change applies from your next message in the same conversation. Each theme card in the menu describes its voice, with a sample line. |
 | **Strength** (with a voice on) | **Light**: one short in-character line per reply, and the working phrases, reactions and notifications stay plain. **Normal** (default): noticeable throughout, with those extras on. **Strong**: fully in character from the first line to the last. The menu shows what each level adds: the voice instructions (about 420–590 tokens per message, cached, so they cost about a tenth after the first message) and a rough estimate of how much longer replies get (Light ~10–20 tokens, Normal ~30–60, Strong ~80–150). |
 | **Open files in** | What **Open** buttons and diff line numbers use: **Ask each time** (default; can remember per repo), or always VS Code, Visual Studio, WebStorm, Cursor, Windsurf or VS Code Insiders, or **Off**. Remembered per-repo choices show underneath, with **Forget**. |
 | **Auto-compact** | When to compact the conversation automatically: at **100k**, **200k** (default) or **400k** tokens, or **Off** (Claude Code's own, near full). See [the context meter](#context-meter-why-long-conversations-cost-more). |
 | **Diffs** | **One column** (default): removed and added lines one under the other. **Side by side**: before on the left, after on the right. |
 
-Below them, pick one of the four Nightcord at 25:00 themes. Each option shows a small code sample in its own colours,
+Below them, pick one of the four Nightcord at 25:00 themes. With a workspace open, **Theme for** chooses whether your pick is
+for **All workspaces** (every one without a theme of its own) or **Only this workspace**. Each option shows a small code sample in its own colours,
 so you can compare them first.
 
 | Theme | Feel |
@@ -454,7 +503,9 @@ Claude works, approval and question cards glow briefly when they appear, and the
 | **↑ / ↓**, **Enter / Tab** | Choose and insert a file from the @ list |
 | **Esc** | Stop Claude / close a floating panel |
 | **Ctrl + V** | Paste a screenshot into your message |
-| **Ctrl + Shift + F** | Focus mode on / off |
+| **Ctrl + Shift + F** | Focus mode on / off (in focus mode, a dot per tab at the top right; click one to switch) |
+| **Alt + 1** … **Alt + 9** | Switch to that workspace tab |
+| **Ctrl + Tab** / **Ctrl + Shift + Tab** | Next / previous tab (desktop app only; the browser keeps these for its own tabs) |
 | **A** / **Shift + A** / **D** | On an approval card: allow / the first *always allow* choice / deny |
 
 ---

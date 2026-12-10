@@ -109,6 +109,8 @@ export class MentionInputComponent {
   agent = inject(AgentService);
   @ViewChild('box', { static: true }) box!: ElementRef<HTMLTextAreaElement>;
   @Input() disabled = false;
+  /** Asked before sending; returning false keeps the message in the box. */
+  @Input() beforeSend?: () => boolean;
   @Output() submitted = new EventEmitter<PromptInput>();
   /** Pictures waiting to be sent with the message. */
   images = signal<PromptImage[]>([]);
@@ -179,6 +181,7 @@ export class MentionInputComponent {
       const text = this.value.trim();
       const images = this.images();
       if ((text || images.length) && !this.disabled) {
+        if (this.beforeSend && !this.beforeSend()) return;
         this.submitted.emit({ text, images });
         this.setText('');
         this.images.set([]);

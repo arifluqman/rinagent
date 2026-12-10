@@ -5,6 +5,7 @@ import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, a
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { SessionState, WorkspaceSession } from './session';
+import { Clash, findClashes } from './clashes';
 import { DiffViewComponent } from './diff-view.component';
 import { MarkdownPipe } from './markdown.pipe';
 import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from './panels.component';
@@ -51,6 +52,9 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             <span class="st" [attr.data-s]="s.state()" aria-hidden="true">{{ stateMark(s.state()) }}</span>
             @if (themeOf(s.workspaceId); as th) { <span class="th" [title]="th.name + ' theme'">{{ th.emoji }}</span> }
             <span class="nm">{{ w?.task ? '⎇ ' : '' }}{{ tabName(s.workspaceId) }}</span>
+            @if (clashes()[s.workspaceId]; as cl) {
+              <span class="clash" [title]="clashText(cl)" role="img" [attr.aria-label]="clashText(cl)">⚠</span>
+            }
             @if (s.state() === 'working' && s.busySince()) { <span class="tm">{{ elapsedOf(s) }}</span> }
             @if (s === agent.active()) {
               <button class="ic" (click)="$event.stopPropagation(); editing.set(s.workspaceId)" [disabled]="s.busy()"
@@ -70,6 +74,10 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
               <button role="menuitem" (click)="plusOpen.set(false); open(w.id)" [class.task]="!!w.task">
                 {{ w.task ? '⎇ ' + w.task.name : w.name }}</button>
             } @empty { <span class="muted">Every workspace is open.</span> }
+            @if (agent.tabs().length >= 4) {
+              <p class="mem">{{ agent.tabs().length }} tabs are open. Each one you've sent a message in keeps its own Claude running
+                in the background, roughly 150–300 MB of memory each. Close the ones you're not using if this computer slows down.</p>
+            }
             <hr />
             <button role="menuitem" (click)="plusOpen.set(false); editing.set('')">New workspace…</button>
             @if (current() && !current()!.task) {
@@ -93,6 +101,15 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       <app-theme-picker />
     </header>
 
+    @if (activeClashes().length) {
+      <div class="clash-bar" role="status">
+        <span>⚠ {{ clashText(activeClashes()) }} Claude in both tabs could change the same files.</span>
+        @if (current() && !current()!.task) {
+          <button (click)="creatingTask.set(true)" title="A new branch in its own folder for each repo, so the two don't collide">New task instead</button>
+        }
+        <button class="x" (click)="dismissClash()" aria-label="Dismiss" title="Hide this until the tabs change">✕</button>
+      </div>
+    }
     @if (agent.active()) {
     <div class="subbar">
       <div class="roots">
@@ -124,6 +141,14 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 
     @if (theme.focus()) {
       <div class="unfocus">
+        @if (agent.tabs().length > 1) {
+          <div class="fdots" role="tablist" aria-label="Open workspaces">
+            @for (s of agent.tabs(); track s; let i = $index) {
+              <button class="fdot" role="tab" [class.on]="s === agent.active()" [attr.aria-selected]="s === agent.active()"
+                [attr.data-s]="s.state()" (click)="agent.activate(s)" [title]="tabTitle(s, i)" [attr.aria-label]="tabTitle(s, i)"></button>
+            }
+          </div>
+        }
         <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
           Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
         </button>
@@ -378,7 +403,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @if (agent.modeNote()) {
         <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss">✕</button></div>
       }
-      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" />
+      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" [beforeSend]="checkClash" />
       @if (ctx(); as c) {
         <div class="ctxmeter" [class.warn]="c.level === 'warn'" [class.over]="c.level === 'over'" [title]="c.title">
           <div class="ctx-top">
@@ -429,6 +454,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     :host.docked header { flex-wrap: wrap; row-gap: 6px; }
     :host.focus header, :host.focus .subbar { display: none; }
     :host.focus main { padding-top: 40px; }
+    .fdots { display: flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); }
+    .unfocus .fdot { flex: none; box-sizing: border-box; width: 10px; height: 10px; min-width: 0; min-height: 0; padding: 0; cursor: pointer; border-radius: 50%; border: 1.5px solid var(--muted); background: transparent; opacity: .7; }
+    .unfocus .fdot.on { opacity: 1; border-color: var(--heading); background: var(--heading); }
+    .unfocus .fdot[data-s="working"] { border-color: var(--accent); animation: pulse-dot 1.4s ease-in-out infinite; }
+    .unfocus .fdot[data-s="needs-you"] { border-color: var(--yellow); background: var(--yellow); opacity: 1; }
+    .unfocus .fdot[data-s="done"] { border-color: var(--green); background: var(--green); }
+    .unfocus .fdot[data-s="error"], .unfocus .fdot[data-s="disconnected"] { border-color: var(--red); background: var(--red); }
     .unfocus { position: fixed; top: 8px; right: 12px; z-index: 7; display: flex; gap: 6px; }
     :host.docked .unfocus { right: calc(var(--dock) + 12px); }
     .unfocus button { font-size: 12px; padding: 2px 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
@@ -508,6 +540,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .wtab:hover { color: var(--text); background: color-mix(in srgb, var(--panel) 60%, transparent); }
     .wtab.on { color: var(--heading); background: var(--panel); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
     .wtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wtab .clash { color: var(--yellow); font-size: 11px; }
+    .clash-bar { display: flex; align-items: center; gap: 10px; padding: 6px 14px; font-size: 13px; color: var(--text);
+      background: color-mix(in srgb, var(--yellow) 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--yellow) 40%, var(--border)); }
+    .clash-bar span { flex: 1; }
+    :host.focus .clash-bar { padding-right: 360px; } /* clear of the floating focus-mode buttons */
+    .clash-bar button { padding: 2px 10px; font-size: 12.5px; }
+    .clash-bar .x { border: none; background: transparent; color: var(--muted); }
     .wtab .th { font-size: 12px; margin: 0 -2px; }
     .wtab .nm { overflow: hidden; text-overflow: ellipsis; }
     .wtab .tm { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--accent); }
@@ -530,6 +569,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .plus-menu button { text-align: left; border: none; background: transparent; padding: 6px 10px; white-space: nowrap; }
     .plus-menu button:hover { background: var(--border); }
     .plus-menu button.task { padding-left: 22px; font-size: 12.5px; }
+    .plus-menu .mem { margin: 6px 4px 0; max-width: 260px; font-size: 12px; line-height: 1.45; color: var(--muted); white-space: normal; }
     .plus-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; }
     .plus-menu .muted { padding: 6px 10px; font-size: 12.5px; }
     .open-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
@@ -677,6 +717,33 @@ export class AppComponent {
     const secs = Math.max(0, Math.floor((this.secTick() - s.busySince()) / 1000));
     return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   }
+  /** Repo folders the open tabs share, per workspace. */
+  clashes = computed(() => findClashes(this.agent.tabs().map((t) => this.wsOf(t.workspaceId)).filter((w): w is Workspace => !!w)));
+  /** Dismissed warnings, by the set of tabs that clashed (a new clash shows again). */
+  private dismissed = signal(new Set<string>());
+  private clashKey = (id: string, cl: Clash[]) => id + '>' + cl.map((c) => c.otherId + ':' + c.path).sort().join(',');
+  activeClashes = computed(() => {
+    const id = this.workspaceId(), cl = this.clashes()[id] ?? [];
+    return cl.length && !this.dismissed().has(this.clashKey(id, cl)) ? cl : [];
+  });
+  dismissClash() {
+    const id = this.workspaceId();
+    this.dismissed.update((s) => new Set(s).add(this.clashKey(id, this.clashes()[id] ?? [])));
+  }
+  clashText(cl: Clash[]) {
+    const byOther = new Map<string, string[]>();
+    for (const c of cl) byOther.set(c.otherName, [...(byOther.get(c.otherName) ?? []), c.folder]);
+    return [...byOther].map(([name, folders]) => `${name} is also open on ${folders.join(' and ')}.`).join(' ');
+  }
+  /** Before sending: if a tab sharing a repo with this one is busy, ask first. */
+  checkClash = () => {
+    const busy = (this.clashes()[this.workspaceId()] ?? []).filter((c) => this.agent.tabs().some((t) => t.workspaceId === c.otherId && t.busy()));
+    if (!busy.length) return true;
+    const names = [...new Set(busy.map((c) => c.otherName))].join(' and ');
+    const folders = [...new Set(busy.map((c) => c.folder))].join(' and ');
+    return confirm(`Claude is working in ${names} right now, in the same ${folders} folder. Both could change the same files.\n\nSend anyway?`);
+  };
+
   closeTab(s: WorkspaceSession) {
     if (s.busy() && !confirm(`Claude is still working in ${this.tabName(s.workspaceId)}. Close the tab and stop it?`)) return;
     this.agent.closeTab(s);
