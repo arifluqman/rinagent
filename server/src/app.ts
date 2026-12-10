@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { CONFIG_PATH, loadConfig, saveConfig, validateWorkspace, type Workspace } from "./config.js";
 import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
-import { AgentSession, SETTABLE_MODES, workspaceSessions, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
+import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { commitDetail, commitFiles, draftMessage, draftPrompt, draftTokens, setMarksFile, workspaceLog } from "./commits.js";
 import { workspaceChanges } from "./diffs.js";
@@ -193,6 +193,21 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const ws = getWs(req.params.id);
     if (!ws) return void res.status(404).json({ error: "unknown workspace" });
     res.json(await workspaceSessions(ws));
+  });
+
+  // The open conversation's name (GET), and renaming it (PUT { title }).
+  app.get("/api/workspaces/:id/sessions/:sid", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    const info = await sessionTitleOf(ws, req.params.sid);
+    if (!info) return void res.status(404).json({ error: "unknown conversation" });
+    res.json(info);
+  });
+  app.put("/api/workspaces/:id/sessions/:sid", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json(await renameWorkspaceSession(ws, req.params.sid, String(req.body?.title ?? ""))); }
+    catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   app.get("/api/workspaces/:id/status", async (req, res) => {

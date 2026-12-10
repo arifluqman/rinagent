@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe, NgTemplateOutlet } from '@angular/common';
 import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
@@ -136,6 +136,22 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       }
       <span class="model">{{ agent.model() }}</span>
       <span class="dot" [class.on]="agent.connected()" [title]="agent.connected() ? 'Connected' : 'Not connected to the RinAgent server'"></span>
+    </div>
+    <div class="convbar">
+      <span class="conv-ic" aria-hidden="true">💬</span>
+      @if (renaming()) {
+        <input #nameBox class="conv-input" [value]="agent.sessionTitle()" maxlength="120" aria-label="Conversation name"
+          (keydown.enter)="saveName(nameBox.value)" (keydown.escape)="renaming.set(false); $event.stopPropagation()"
+          (blur)="saveName(nameBox.value)" placeholder="Name this conversation" />
+      } @else if (agent.sessionId()) {
+        <button class="conv-name" [class.auto]="!agent.sessionTitleCustom()" (click)="startRename()"
+          [title]="agent.sessionTitleCustom() ? 'Rename this conversation' : 'Named automatically. Click to give it your own name (History shows it too)'">
+          {{ agent.sessionTitle() || 'Untitled conversation' }}<span class="conv-edit" aria-hidden="true">✎</span></button>
+      } @else {
+        <span class="conv-name auto" title="It gets a name after your first message">New conversation</span>
+      }
+      @if (convStats(); as st) { <span class="conv-meta">{{ st }}</span> }
+      @if (renameError()) { <span class="conv-err" role="alert">{{ renameError() }}</span> }
     </div>
     }
 
@@ -452,7 +468,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     :host { display: flex; flex-direction: column; height: 100vh; --dock: min(var(--dock-w, 460px), calc(100vw - 420px)); }
     :host.docked { padding-right: var(--dock); }
     :host.docked header { flex-wrap: wrap; row-gap: 6px; }
-    :host.focus header, :host.focus .subbar { display: none; }
+    :host.focus header, :host.focus .subbar, :host.focus .convbar { display: none; }
     :host.focus main { padding-top: 40px; }
     .fdots { display: flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); }
     .unfocus .fdot { flex: none; box-sizing: border-box; width: 10px; height: 10px; min-width: 0; min-height: 0; padding: 0; cursor: pointer; border-radius: 50%; border: 1.5px solid var(--muted); background: transparent; opacity: .7; }
@@ -489,6 +505,20 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .logo .word { background: var(--logo); -webkit-background-clip: text; background-clip: text; color: transparent; }
     .by { color: var(--muted); font-size: 11.5px; margin-left: -4px; opacity: .8; align-self: center; padding-top: 3px; }
     @media (max-width: 900px) { .by { display: none; } }
+    .convbar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 14px 3px; font-size: 12.5px; color: var(--muted);
+      background: var(--panel); border-bottom: 1px solid var(--border); }
+    .conv-ic { font-size: 11px; opacity: .7; }
+    .conv-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 60%; padding: 1px 6px; margin-left: -6px;
+      border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); font-size: 12.5px; }
+    button.conv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }
+    .conv-name.auto { color: var(--muted); }
+    button.conv-name:hover, button.conv-name:focus-visible { border-color: var(--border); color: var(--heading); }
+    .conv-edit { margin-left: 6px; font-size: 11px; opacity: 0; }
+    button.conv-name:hover .conv-edit, button.conv-name:focus-visible .conv-edit { opacity: .8; }
+    .conv-input { font: inherit; font-size: 12.5px; min-width: 260px; max-width: 60%; flex: 0 1 420px; padding: 1px 6px; margin-left: -6px;
+      color: var(--heading); background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; outline: none; }
+    .conv-meta { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .conv-err { color: var(--red); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .subbar { display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: var(--panel); border-bottom: 1px solid var(--border); white-space: nowrap; }
     .roots { display: flex; gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
     .meter { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; font-size: 12px; border-radius: 999px; background: transparent; }
@@ -747,6 +777,40 @@ export class AppComponent {
   };
 
   checkSend = () => this.checkClash('send');
+
+  // ---- the open conversation's name ----
+  renaming = signal(false);
+  renameError = signal('');
+  @ViewChild('nameBox') private nameBox?: ElementRef<HTMLInputElement>;
+  private cdr = inject(ChangeDetectorRef);
+  startRename() {
+    this.renameError.set('');
+    this.renaming.set(true);
+    this.cdr.detectChanges(); // draw the box now, so typing straight away lands in it
+    this.nameBox?.nativeElement.focus();
+    this.nameBox?.nativeElement.select();
+  }
+  saveName(value: string) {
+    if (!this.renaming()) return; // Enter already saved; this is the blur that follows
+    this.renaming.set(false);
+    const name = value.replace(/\s+/g, ' ').trim();
+    if (!name || name === this.agent.sessionTitle()) return;
+    this.agent.renameSession(name).catch((e: Error) => {
+      this.renameError.set(e.message);
+      setTimeout(() => this.renameError.set(''), 5000);
+    });
+  }
+  /** "$0.4213 so far · 12 messages" for the conversation strip. */
+  convStats = computed(() => {
+    const list = this.agent.entries();
+    const msgs = list.filter((e) => e.kind === 'user').length;
+    let cost: number | undefined;
+    for (let i = list.length - 1; i >= 0; i--) { const e = list[i]; if (e.kind === 'done' && e.sessionCostUsd) { cost = e.sessionCostUsd; break; } }
+    const parts = [];
+    if (cost) parts.push(`$${cost.toFixed(cost < 1 ? 4 : 2)} so far`);
+    if (msgs) parts.push(`${msgs} message${msgs === 1 ? '' : 's'}`);
+    return parts.join(' · ');
+  });
 
   closeTab(s: WorkspaceSession) {
     if (s.busy() && !confirm(`Claude is still working in ${this.tabName(s.workspaceId)}. Close the tab and stop it?`)) return;

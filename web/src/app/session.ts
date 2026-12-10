@@ -48,6 +48,30 @@ export class WorkspaceSession {
   readonly connected = signal(false);
   readonly model = signal<string>('');
   readonly sessionId = signal<string>('');
+  /** The conversation's name ('' until it has one), and whether you chose it. */
+  readonly title = signal('');
+  readonly customTitle = signal(false);
+  /** Asks the server for the open conversation's name (Claude Code writes its own once the conversation gets going). */
+  loadTitle() {
+    const sid = this.sessionId();
+    if (!sid) { this.title.set(''); this.customTitle.set(false); return; }
+    this.deps.http.get<{ sessionId: string; title: string; custom: boolean }>(`/api/workspaces/${this.workspaceId}/sessions/${encodeURIComponent(sid)}`)
+      .subscribe({
+        next: (r) => { if (r.sessionId === this.sessionId()) { this.title.set(r.title === '(untitled session)' ? '' : r.title); this.customTitle.set(r.custom); } },
+        error: () => { /* not saved yet: keep what we have */ },
+      });
+  }
+  /** Names the open conversation. Resolves with the saved name, or rejects with the server's message. */
+  rename(title: string): Promise<string> {
+    const sid = this.sessionId();
+    return new Promise((resolve, reject) => {
+      if (!sid) return reject(new Error('Send a message first: the conversation is saved once it starts.'));
+      this.deps.http.put<{ title: string }>(`/api/workspaces/${this.workspaceId}/sessions/${encodeURIComponent(sid)}`, { title }).subscribe({
+        next: (r) => { this.title.set(r.title); this.customTitle.set(true); resolve(r.title); },
+        error: (e) => reject(new Error(e?.error?.error ?? 'Could not rename the conversation.')),
+      });
+    });
+  }
   /** Permission mode in effect, as Claude Code reports it. */
   readonly mode = signal<string>('default');
   /** Set while a mode switch is on its way. */
@@ -153,7 +177,7 @@ export class WorkspaceSession {
   interrupt() { this.send({ type: 'interrupt' }); }
   /** Replace the conversation so far with a summary, so later messages send less. */
   compact() { this.send({ type: 'compact' }); }
-  newSession() { this.entries.set([]); this.sessionId.set(''); this.testsFailing = false; this.send({ type: 'new' }); }
+  newSession() { this.entries.set([]); this.sessionId.set(''); this.title.set(''); this.customTitle.set(false); this.testsFailing = false; this.send({ type: 'new' }); }
   resume(sessionId: string) { this.send({ type: 'resume', sessionId }); }
 
   /** Allow or deny an approval card; `always` = one of its "always allow" choices. */
@@ -199,15 +223,24 @@ export class WorkspaceSession {
         break;
       case 'busy':
         if (e.busy && !this.busy()) this.busySince.set(Date.now());
-        if (!e.busy && this.busy()) { this.busySince.set(0); queueMicrotask(() => this.noteFinished()); }
+        if (!e.busy && this.busy()) {
+          this.busySince.set(0); queueMicrotask(() => this.noteFinished());
+          if (!this.customTitle()) setTimeout(() => this.loadTitle(), 800); // a first reply often brings Claude's own title
+        }
         this.busy.set(e.busy);
         if (!e.busy) this.entries.update((l) => l.map((x) => (x.kind === 'text' && x.live ? { ...x, live: false } : x)));
         break;
-      case 'session': this.model.set(e.model); this.sessionId.set(e.sessionId); break;
+      case 'session': {
+        const changed = e.sessionId !== this.sessionId();
+        this.model.set(e.model); this.sessionId.set(e.sessionId);
+        if (changed) { this.title.set(''); this.customTitle.set(false); this.loadTitle(); }
+        break;
+      }
       case 'history':
         // replay a saved conversation
         this.entries.set([]);
         this.sessionId.set(e.sessionId);
+        this.title.set(''); this.customTitle.set(false); this.loadTitle();
         this.replaying = true;
         try { for (const ev of e.events) this.onEvent(ev); } finally { this.replaying = false; }
         this.testsFailing = false;

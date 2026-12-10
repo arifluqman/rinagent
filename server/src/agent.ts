@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
+  getSessionInfo,
   getSessionMessages,
   listSessions,
   query,
+  renameSession,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
@@ -815,6 +817,23 @@ export interface SessionSummary {
   gitBranch?: string;
 }
 
+const sessionTitle = (s: { customTitle?: string; summary?: string; firstPrompt?: string }) =>
+  cleanPrompt(s.customTitle || s.summary || s.firstPrompt || "") || "(untitled session)";
+
+/** One conversation's title (custom: you named it). */
+export async function sessionTitleOf(ws: Workspace, sessionId: string): Promise<{ sessionId: string; title: string; custom: boolean } | null> {
+  const s = await getSessionInfo(sessionId, { dir: primaryRoot(ws).path }).catch(() => undefined);
+  return s ? { sessionId, title: sessionTitle(s), custom: !!s.customTitle?.trim() } : null;
+}
+
+/** Names a conversation. The name is saved in its transcript, so History and Claude Code's own resume list show it too. */
+export async function renameWorkspaceSession(ws: Workspace, sessionId: string, title: string) {
+  const name = title.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!name) throw new Error("Give the conversation a name.");
+  await renameSession(sessionId, name, { dir: primaryRoot(ws).path });
+  return { sessionId, title: name, custom: true };
+}
+
 /** Past conversations started in this workspace's primary folder, newest first. */
 export async function workspaceSessions(ws: Workspace, limit = 30): Promise<SessionSummary[]> {
   const list = await listSessions({ dir: primaryRoot(ws).path, limit }).catch(() => []);
@@ -822,7 +841,7 @@ export async function workspaceSessions(ws: Workspace, limit = 30): Promise<Sess
     .sort((a, b) => b.lastModified - a.lastModified)
     .map((s) => ({
       sessionId: s.sessionId,
-      title: cleanPrompt(s.customTitle || s.summary || s.firstPrompt || "") || "(untitled session)",
+      title: sessionTitle(s),
       lastModified: s.lastModified,
       gitBranch: s.gitBranch,
     }));

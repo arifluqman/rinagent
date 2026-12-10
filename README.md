@@ -265,5 +265,5 @@ Server → browser: `status`, `session`, `busy`, `user`, `text`, `text_start` / 
 
 ## Ideas for later
 
-- Rename or delete sessions from the History panel (the SDK has `renameSession` / `deleteSession`).
+- Delete sessions from the History panel (`deleteSession`); renaming is done from the conversation strip (`renameSession`).
 - Show token/cost totals per task.

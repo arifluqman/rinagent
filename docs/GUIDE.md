@@ -410,6 +410,14 @@ The earlier messages appear, and your next message carries on from where it left
 
 Click **New session** to start fresh. Claude forgets the conversation, but not your code or your settings.
 
+**The conversation strip.** The thin line under the folder chips shows the open conversation's name, what it has cost so
+far and how many messages you've sent, e.g. `💬 Claims status column · $0.4213 so far · 12 messages`. A new conversation
+says *New conversation* until your first message; after that Claude Code names it from what you're working on.
+
+To give it your own name, click the name, type, and press **Enter** (**Esc** cancels). The name is saved with the
+conversation, so **History** shows it, and so does Claude Code's own resume list in a terminal. Each tab shows its own
+conversation's strip. Focus mode hides it with the other top bars.
+
 ---
 
 ## 10. Reading the screen
@@ -432,6 +440,9 @@ workspace or task your next message goes to.
 | **Green dot** (right) | Connected to RinAgent. **Red** means the PowerShell window was closed or RinAgent stopped |
 
 Hover over a chip to see the full folder path.
+
+**Under the chips:** the conversation strip, with the conversation's name, cost so far and message count
+(see [section 9](#9-continue-an-earlier-conversation)).
 
 **The browser tab** also tells you what's happening, so you can work in another tab or window and glance back:
 

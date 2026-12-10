@@ -123,6 +123,9 @@ export class AgentService {
   readonly busy = computed(() => this.active()?.busy() ?? false);
   readonly connected = computed(() => this.active()?.connected() ?? false);
   readonly model = computed(() => this.active()?.model() ?? '');
+  readonly sessionTitle = computed(() => this.active()?.title() ?? '');
+  readonly sessionTitleCustom = computed(() => this.active()?.customTitle() ?? false);
+  renameSession(title: string) { return this.active()?.rename(title) ?? Promise.reject(new Error('No workspace open.')); }
   readonly sessionId = computed(() => this.active()?.sessionId() ?? '');
   /** Permission mode in effect, as Claude Code reports it. */
   readonly mode = computed(() => this.active()?.mode() ?? 'default');
