@@ -3,10 +3,10 @@
 A web UI on top of the Claude Agent SDK (the engine inside Claude Code). Use it to work on a task that spans
 a frontend and a backend repo at the same time.
 
-> **Using RinAgent?** Read the **[user guide](docs/GUIDE.md)**. It's also in the app under **? Help**.
+> **Using RinAgent?** Read the **[user guide](docs/GUIDE.md)**. It's also in the app under **Help**.
 > This README is for people changing RinAgent itself.
 
-Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)).
+Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)). Icons from [Lucide](https://lucide.dev) (ISC, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 **You need an Anthropic API key** (from the Claude Console, pay as you go) in the `ANTHROPIC_API_KEY` environment
 variable. RinAgent is built on the Claude Agent SDK, and Anthropic doesn't allow apps like this to use a claude.ai
@@ -37,7 +37,7 @@ cd rinagent
 If PowerShell won't run the script, allow local scripts once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 To update: `git pull`, then `.\start.ps1` (it reinstalls and rebuilds when something changed).
 
-Then read the **[user guide](docs/GUIDE.md)** (also in the app under **? Help**).
+Then read the **[user guide](docs/GUIDE.md)** (also in the app under **Help**).
 
 The four themes, and the optional "Claude's voice" and other touches, are a fan tribute to Nightcord at 25:00 from
 *Project SEKAI COLORFUL STAGE!*. RinAgent is a fan-made project, not affiliated with or endorsed by SEGA,
@@ -210,6 +210,7 @@ desktop/                        Electron app: src/main.ts, preload.cjs, scripts/
 workspaces.json                 workspaces → folders (yours; git-ignored)
 workspaces.example.json         sample of the above
 LICENSE                         MIT, © @heyakariin
+THIRD_PARTY_NOTICES.md          licences of included third-party material (Lucide icons)
 docs/GUIDE.md                   user guide (also served at /api/guide for the Help panel)
 server/src/
   app.ts                        startServer(): Express REST + WebSocket (/ws), binds 127.0.0.1

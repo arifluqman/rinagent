@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 import { AgentService, CommitResult, FilePick, RootChanges, SessionSummary } from './agent.service';
 import { CommitLogComponent } from './commits.component';
 import { LoadingComponent, SkeletonComponent } from './loading.component';
+import { IconComponent, fileIcon, statusIcon } from './icon.component';
 import type { ScanProgress } from './agent.service';
 import { FormsModule } from '@angular/forms';
 import { DiffViewComponent } from './diff-view.component';
@@ -19,6 +20,7 @@ import { OpenerService } from './opener.service';
 @Component({
   selector: 'app-drawer',
   standalone: true,
+  imports: [IconComponent],
   template: `
     @if (!docked()) { <div class="backdrop" (click)="closed.emit()"></div> }
     <aside [class.docked]="docked()" [attr.aria-label]="title">
@@ -33,8 +35,8 @@ import { OpenerService } from './opener.service';
         <ng-content select="[actions]" />
         <button class="dock" (click)="theme.dock.set(docked() ? 'float' : 'dock')"
           [title]="docked() ? 'Float over the conversation' : 'Dock beside the conversation, so you can see both'"
-          [attr.aria-label]="docked() ? 'Float panel' : 'Dock panel'">{{ docked() ? '⇤ Float' : '⇥ Dock' }}</button>
-        <button (click)="closed.emit()" [title]="docked() ? 'Close' : 'Close (Esc)'" aria-label="Close panel">✕</button>
+          [attr.aria-label]="docked() ? 'Float panel' : 'Dock panel'"><app-icon name="panel-right" /> {{ docked() ? 'Float' : 'Dock' }}</button>
+        <button (click)="closed.emit()" [title]="docked() ? 'Close' : 'Close (Esc)'" aria-label="Close panel"><app-icon name="x" /></button>
       </div>
       <div class="body"><ng-content /></div>
     </aside>
@@ -88,7 +90,7 @@ function readView(): 'uncommitted' | 'commits' {
 @Component({
   selector: 'app-changes-panel',
   standalone: true,
-  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule, LoadingComponent, SkeletonComponent],
+  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule, LoadingComponent, SkeletonComponent, IconComponent],
   template: `
     <app-drawer title="Changes" (closed)="closed.emit()">
       <div actions class="views" role="tablist" aria-label="Changes panel view">
@@ -97,16 +99,16 @@ function readView(): 'uncommitted' | 'commits' {
         <button role="tab" [attr.aria-selected]="view() === 'commits'" [class.on]="view() === 'commits'" (click)="setView('commits')"
           title="Recent commits on each repo's current branch">Commits</button>
       </div>
-      @if (view() === 'commits') { <button actions (click)="log?.reload()">↻ Refresh</button> }
+      @if (view() === 'commits') { <button actions (click)="log?.reload()"><app-icon name="refresh-cw" /> Refresh</button> }
       @if (view() !== 'commits') {
         <button actions (click)="toggleLayout()" [title]="'Switch to ' + (theme.diffMode() === 'split' ? 'one-column' : 'side-by-side') + ' diffs'">
-          {{ theme.diffMode() === 'split' ? '☰ One column' : '◫ Side by side' }}</button>
+          <app-icon [name]="theme.diffMode() === 'split' ? 'rows-3' : 'columns-2'" /> {{ theme.diffMode() === 'split' ? 'One column' : 'Side by side' }}</button>
       }
       @if (view() !== 'commits') {
         <button actions (click)="togglePaths()" [attr.aria-pressed]="fullPaths()"
           [title]="fullPaths() ? 'Show file names only' : 'Show the folder each file is in'">{{ fullPaths() ? 'File names' : 'Full paths' }}</button>
       }
-      @if (view() !== 'commits') { <button actions (click)="load()" [disabled]="loading()">↻ Refresh</button> }
+      @if (view() !== 'commits') { <button actions (click)="load()" [disabled]="loading()"><app-icon name="refresh-cw" /> Refresh</button> }
       @if (view() === 'commits') {
         <app-commit-log #logView />
       } @else {
@@ -151,8 +153,9 @@ function readView(): 'uncommitted' | 'commits' {
                 <input type="checkbox" [checked]="picked(r.alias, f.path)" (click)="$event.stopPropagation()"
                   (change)="pick(r.alias, f.path, $any($event.target).checked)" [attr.aria-label]="'Include ' + f.path + ' in the commit'" />
                 <span class="caret">{{ open().has(r.alias + f.path) ? '▾' : '▸' }}</span>
-                <span class="status" [attr.data-s]="f.status">{{ f.status }}</span>
+                <span class="status" [attr.data-s]="f.status"><app-icon [name]="statusIcon(f.status)" /> {{ f.status }}</span>
                 <span class="path mono" [title]="f.path">
+                  <app-icon class="fic" [name]="fileIcon(f.path)" />
                   @if (fullPaths()) { <span class="dir">{{ dirOf(f.path) }}</span>{{ nameOf(f.path) }} }
                   @else {
                     {{ nameOf(f.path) }}
@@ -162,7 +165,7 @@ function readView(): 'uncommitted' | 'commits' {
                 <span class="add">+{{ f.added }}</span><span class="del">−{{ f.removed }}</span>
                 @if (theme.editor() !== 'off' && f.status !== 'deleted') {
                   <button class="open" (click)="$event.stopPropagation(); opener.open(abs(r, f.path), firstChangedLine(f.patch))"
-                    [title]="'Open in your editor, at the first change'">Open</button>
+                    [title]="'Open in your editor, at the first change'"><app-icon name="external-link" /> Open</button>
                 }
               </div>
               @if (open().has(r.alias + f.path)) {
@@ -193,7 +196,8 @@ function readView(): 'uncommitted' | 'commits' {
     .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
     .dir { color: var(--muted); }
     .hint { color: var(--muted); font-size: 11px; margin-left: 8px; }
-    .status { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--yellow); }
+    .fic { color: var(--muted); margin-right: 3px; }
+    .status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--yellow); }
     .status[data-s="added"], .status[data-s="untracked"] { color: var(--green); }
     .status[data-s="deleted"] { color: var(--red); }
     .add { color: var(--green); } .del { color: var(--red); }
@@ -244,6 +248,8 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
   abs(r: RootChanges, rel: string) { return joinPath(r.path, rel); }
   togglePaths() { this.theme.changePaths.set(this.fullPaths() ? 'name' : 'full'); }
 
+  fileIcon = fileIcon;
+  statusIcon = statusIcon;
   nameOf(p: string) { return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? p; }
   dirOf(p: string) { return p.slice(0, p.length - this.nameOf(p).length); }
   /** Last folder before the name, shown when two changed files in one repo share a name (e.g. two index.ts). */
@@ -424,7 +430,7 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
 @Component({
   selector: 'app-history-panel',
   standalone: true,
-  imports: [DrawerComponent, DatePipe, LoadingComponent, SkeletonComponent],
+  imports: [DrawerComponent, DatePipe, LoadingComponent, SkeletonComponent, IconComponent],
   template: `
     <app-drawer title="History" (closed)="closed.emit()">
       @if (loading()) { <app-loading label="Finding your conversations" /><app-skeleton [rows]="5" /> }
@@ -433,7 +439,7 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
           <span class="title">{{ s.title }}</span>
           <span class="meta">
             {{ s.lastModified | date: 'd MMM, h:mm a' }}
-            @if (s.gitBranch) { · ⎇ {{ s.gitBranch }} }
+            @if (s.gitBranch) { · <app-icon name="git-branch" /> {{ s.gitBranch }} }
             @if (s.sessionId === agent.sessionId()) { · open now }
           </span>
         </button>

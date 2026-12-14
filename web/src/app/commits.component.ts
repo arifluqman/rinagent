@@ -2,6 +2,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { AgentService, CommitDetail, CommitLog, CommitRow, RepoLogInfo } from './agent.service';
 import { DiffViewComponent } from './diff-view.component';
 import { LoadingComponent, SkeletonComponent } from './loading.component';
+import { IconComponent, fileIcon, statusIcon } from './icon.component';
 import { firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { ThemeService } from './theme.service';
@@ -21,7 +22,7 @@ export function when(seconds: number, now = Date.now()) {
 @Component({
   selector: 'app-commit-log',
   standalone: true,
-  imports: [DiffViewComponent, LoadingComponent, SkeletonComponent],
+  imports: [DiffViewComponent, LoadingComponent, SkeletonComponent, IconComponent],
   template: `
     @if (agent.roots().length > 1) {
       <div class="pick" role="tablist" aria-label="Repository">
@@ -35,7 +36,7 @@ export function when(seconds: number, now = Date.now()) {
       <div class="repoline">
         @if (r.error) { <span class="err">{{ r.error }}</span> }
         @else if (r.branch || commits().length) {
-          <span class="mono">⎇ {{ r.branch ?? 'detached HEAD' }}</span>
+          <span class="mono"><app-icon name="git-branch" /> {{ r.branch ?? 'detached HEAD' }}</span>
           @if (!r.upstream) { <span class="muted" title="git push -u creates it">· not on the remote yet</span> }
           @else if (unpushed()) { <span class="muted">· {{ unpushed() }} commit{{ unpushed() === 1 ? '' : 's' }} not pushed to {{ r.upstream }}</span> }
           @else { <span class="muted">· up to date with {{ r.upstream }}</span> }
@@ -66,12 +67,12 @@ export function when(seconds: number, now = Date.now()) {
                 <div class="file">
                   <div class="head" (click)="toggleFile(f.path)">
                     <span class="caret">{{ openFiles().has(f.path) ? '▾' : '▸' }}</span>
-                    <span class="status" [attr.data-s]="f.status">{{ f.status }}</span>
-                    <span class="path mono" [title]="f.oldPath ? f.oldPath + ' → ' + f.path : f.path">{{ f.path }}</span>
+                    <span class="status" [attr.data-s]="f.status"><app-icon [name]="statusIcon(f.status)" /> {{ f.status }}</span>
+                    <span class="path mono" [title]="f.oldPath ? f.oldPath + ' → ' + f.path : f.path"><app-icon class="fic" [name]="fileIcon(f.path)" /> {{ f.path }}</span>
                     <span class="add">+{{ f.added }}</span><span class="del">−{{ f.removed }}</span>
                     @if (theme.editor() !== 'off' && f.status !== 'deleted') {
                       <button class="open" (click)="$event.stopPropagation(); openFile(c.alias, f.path, f.patch)"
-                        title="Open the file as it is now, in your editor">Open</button>
+                        title="Open the file as it is now, in your editor"><app-icon name="external-link" /> Open</button>
                     }
                   </div>
                   @if (openFiles().has(f.path)) {
@@ -114,7 +115,8 @@ export function when(seconds: number, now = Date.now()) {
     .head { display: flex; gap: 8px; align-items: center; padding: 5px 10px; cursor: pointer; background: var(--panel-2); }
     .caret { width: 12px; color: var(--muted); }
     .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .status { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--yellow); }
+    .fic { color: var(--muted); margin-right: 2px; }
+    .status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--yellow); }
     .status[data-s="added"] { color: var(--green); } .status[data-s="deleted"] { color: var(--red); }
     .add { color: var(--green); } .del { color: var(--red); }
     .open { padding: 0 8px; font-size: 12px; }
@@ -128,6 +130,8 @@ export class CommitLogComponent implements OnInit {
   theme = inject(ThemeService);
   private opener = inject(OpenerService);
   when = when;
+  fileIcon = fileIcon;
+  statusIcon = statusIcon;
 
   commits = signal<CommitRow[]>([]);
   repo = signal<RepoLogInfo | null>(null);

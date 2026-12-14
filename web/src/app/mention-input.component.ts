@@ -1,3 +1,4 @@
+import { IconComponent, fileIcon } from './icon.component';
 import { Component, ElementRef, EventEmitter, Input, Output, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Subject, debounceTime, switchMap } from 'rxjs';
@@ -16,7 +17,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
 @Component({
   selector: 'app-mention-input',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, IconComponent],
   template: `
     <div class="wrap" [class.dragging]="dragging()" (dragover)="onDragOver($event)" (dragleave)="dragging.set(false)" (drop)="onDrop($event)">
       @if (images().length || note()) {
@@ -24,7 +25,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
           @for (img of images(); track img.data; let i = $index) {
             <span class="shot">
               <img [src]="url(img)" alt="Picture {{ i + 1 }} to send" />
-              <button type="button" class="rm" (click)="removeImage(i)" [attr.aria-label]="'Remove picture ' + (i + 1)" title="Remove">✕</button>
+              <button type="button" class="rm" (click)="removeImage(i)" [attr.aria-label]="'Remove picture ' + (i + 1)" title="Remove"><app-icon name="x" /></button>
             </span>
           }
           @if (note()) { <span class="note" role="status">{{ note() }}</span> }
@@ -35,7 +36,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
           <ul class="mono" role="listbox" aria-label="Files to mention">
             @for (h of hits(); track h.mention; let i = $index) {
               <li role="option" [attr.aria-selected]="i === active()" [class.active]="i === active()" (mousedown)="pick(h)">
-                <span class="alias" [style.color]="agent.aliasColors()[h.alias]">{{ h.alias }}</span>{{ h.rel }}
+                <app-icon class="fic" [name]="fileIcon(h.rel)" /><span class="alias" [style.color]="agent.aliasColors()[h.alias]">{{ h.alias }}</span>{{ h.rel }}
               </li>
             } @empty {
               <li class="empty">
@@ -56,7 +57,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
             <span class="spacer"></span>
             <span class="dim keys">↑↓ choose · Tab insert · Esc close</span>
             <button type="button" (click)="refresh()" [disabled]="agent.refreshingFiles()">
-              <span [class.spin]="agent.refreshingFiles()">↻</span> Refresh
+              <span [class.spin]="agent.refreshingFiles()"><app-icon name="refresh-cw" /></span> Refresh
             </button>
           </div>
         </div>
@@ -66,7 +67,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
         placeholder="Describe the task. Use @ to mention a file, paste a screenshot with Ctrl+V…"
         (input)="onInput()" (keydown)="onKey($event)" (blur)="close()" (click)="onInput()" (paste)="onPaste($event)"></textarea>
       <button type="button" class="pic" (click)="picker.click()" [disabled]="disabled || images().length >= maxImages"
-        title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture">🖼</button>
+        title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture"><app-icon name="file-image" /></button>
       <input #picker type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden (change)="onPick(picker)" />
     </div>
   `,
@@ -92,6 +93,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
       box-shadow: 0 -6px 20px #0006; animation: rin-enter 140ms cubic-bezier(.2, .7, .3, 1);
     }
     ul { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow: auto; }
+    .fic { color: var(--muted); margin-right: 6px; }
     li { padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     li.active { background: var(--border); }
     li.empty { cursor: default; color: var(--muted); white-space: normal; font-family: var(--ui); }
@@ -106,6 +108,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
   `],
 })
 export class MentionInputComponent {
+  fileIcon = fileIcon;
   agent = inject(AgentService);
   @ViewChild('box', { static: true }) box!: ElementRef<HTMLTextAreaElement>;
   @Input() disabled = false;

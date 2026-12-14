@@ -10,6 +10,8 @@ import { DiffViewComponent } from './diff-view.component';
 import { MarkdownPipe } from './markdown.pipe';
 import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from './panels.component';
 import { MentionInputComponent } from './mention-input.component';
+import { IconComponent, toolIcon } from './icon.component';
+import type { IconName } from './icons';
 import { QuestionCardComponent } from './question-card.component';
 import { WorkspaceEditorComponent } from './workspace-editor.component';
 import { TaskDialogComponent } from './task-dialog.component';
@@ -28,12 +30,12 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
       <div class="stale">
-        ⚠ {{ serverProblem() }}
+        <app-icon name="triangle-alert" /> {{ serverProblem() }}
         @if (isDesktop) { Restart the RinAgent app, then } @else { Close any other RinAgent PowerShell windows, run <code>.\\start.ps1</code> again, then }
         <button (click)="reloadPage()">Reload this page</button>
       </div>
@@ -51,49 +53,49 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             [title]="tabTitle(s, i)">
             <span class="st" [attr.data-s]="s.state()" aria-hidden="true">{{ stateMark(s.state()) }}</span>
             @if (themeOf(s.workspaceId); as th) { <span class="th" [title]="th.name + ' theme'">{{ th.emoji }}</span> }
-            <span class="nm">{{ w?.task ? '⎇ ' : '' }}{{ tabName(s.workspaceId) }}</span>
+            @if (w?.task) { <app-icon name="git-branch" /> }<span class="nm">{{ tabName(s.workspaceId) }}</span>
             @if (clashes()[s.workspaceId]; as cl) {
-              <span class="clash" [title]="clashText(cl)" role="img" [attr.aria-label]="clashText(cl)">⚠</span>
+              <span class="clash" [title]="clashText(cl)"><app-icon name="triangle-alert" [label]="clashText(cl)" /></span>
             }
             @if (s.state() === 'working' && s.busySince()) { <span class="tm">{{ elapsedOf(s) }}</span> }
             @if (s === agent.active()) {
               <button class="ic" (click)="$event.stopPropagation(); editing.set(s.workspaceId)" [disabled]="s.busy()"
-                [title]="s.busy() ? 'Wait for Claude to finish before changing folders' : 'Change this workspace\u2019s folders'" aria-label="Edit workspace">✎</button>
+                [title]="s.busy() ? 'Wait for Claude to finish before changing folders' : 'Change this workspace\u2019s folders'" aria-label="Edit workspace"><app-icon name="pencil" /></button>
             }
             <button class="ic x" (click)="$event.stopPropagation(); closeTab(s)" [attr.aria-label]="'Close ' + tabName(s.workspaceId)"
-              title="Close tab (middle-click works too)">✕</button>
+              title="Close tab (middle-click works too)"><app-icon name="x" /></button>
           </div>
         }
       </div>
       <div class="plus-wrap">
         <button class="plus" (click)="$event.stopPropagation(); plusOpen.set(!plusOpen())" [attr.aria-expanded]="plusOpen()"
-          title="Open another workspace, or make a new one" aria-label="Open a workspace">＋</button>
+          title="Open another workspace, or make a new one" aria-label="Open a workspace"><app-icon name="plus" /></button>
         @if (plusOpen()) {
           <div class="plus-menu" role="menu" (click)="$event.stopPropagation()">
             @for (w of closedWorkspaces(); track w.id) {
               <button role="menuitem" (click)="plusOpen.set(false); open(w.id)" [class.task]="!!w.task">
-                {{ w.task ? '⎇ ' + w.task.name : w.name }}</button>
+                @if (w.task) { <app-icon name="git-branch" /> } @else { <app-icon name="folder" /> } {{ w.task ? w.task.name : w.name }}</button>
             } @empty { <span class="muted">Every workspace is open.</span> }
             @if (agent.tabs().length >= 4) {
               <p class="mem">{{ agent.tabs().length }} tabs are open. Each one you've sent a message in keeps its own Claude running
                 in the background, roughly 150–300 MB of memory each. Close the ones you're not using if this computer slows down.</p>
             }
             <hr />
-            <button role="menuitem" (click)="plusOpen.set(false); editing.set('')">New workspace…</button>
+            <button role="menuitem" (click)="plusOpen.set(false); editing.set('')"><app-icon name="plus" /> New workspace…</button>
             @if (current() && !current()!.task) {
               <button role="menuitem" (click)="plusOpen.set(false); creatingTask.set(true)"
-                title="A new branch + worktree in each repo, so Claude can work on it separately">New task from {{ current()!.name }}…</button>
+                title="A new branch + worktree in each repo, so Claude can work on it separately"><app-icon name="git-branch-plus" /> New task from {{ current()!.name }}…</button>
             }
           </div>
         }
       </div>
       <span class="spacer"></span>
       <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
-        Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
+        <app-icon name="git-compare" /> Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
       </button>
-      <button (click)="panel.set('history')" [disabled]="!workspaceId() || agent.busy()" title="Open an earlier conversation">History</button>
-      <button (click)="agent.newSession()" [disabled]="agent.busy() || !agent.active()" title="Start a fresh conversation">New session</button>
-      <button (click)="panel.set('help')" title="How to use RinAgent">? Help</button>
+      <button (click)="panel.set('history')" [disabled]="!workspaceId() || agent.busy()" title="Open an earlier conversation"><app-icon name="history" /> History</button>
+      <button (click)="agent.newSession()" [disabled]="agent.busy() || !agent.active()" title="Start a fresh conversation"><app-icon name="message-square-plus" /> New session</button>
+      <button (click)="panel.set('help')" title="How to use RinAgent"><app-icon name="circle-help" /> Help</button>
       <button (click)="theme.focus.set(true)" title="Focus mode: hide these bars so the conversation gets the room (Ctrl+Shift+F)" aria-label="Focus mode">⤢</button>
       @if (twentyFive()) {
         <span class="tf" [title]="twentyFiveLine()" aria-label="It's 25:00">🕐 25:00</span>
@@ -103,11 +105,11 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 
     @if (activeClashes().length) {
       <div class="clash-bar" role="status">
-        <span>⚠ {{ clashText(activeClashes()) }} Claude in both tabs could change the same files.</span>
+        <span><app-icon name="triangle-alert" /> {{ clashText(activeClashes()) }} Claude in both tabs could change the same files.</span>
         @if (current() && !current()!.task) {
           <button (click)="creatingTask.set(true)" title="A new branch in its own folder for each repo, so the two don't collide">New task instead</button>
         }
-        <button class="x" (click)="dismissClash()" aria-label="Dismiss" title="Hide this until the tabs change">✕</button>
+        <button class="x" (click)="dismissClash()" aria-label="Dismiss" title="Hide this until the tabs change"><app-icon name="x" /></button>
       </div>
     }
     @if (agent.active()) {
@@ -117,7 +119,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
           <span class="root" [title]="r.label + ': ' + (r.branch ?? '') + '\n' + r.path">
             <b [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</b>
             @if (r.branch) {
-              <span class="branch mono">⎇ {{ r.branch }}</span>
+              <span class="branch mono"><app-icon name="git-branch" /> {{ r.branch }}</span>
               @if (r.dirty) { <span class="dirty">●{{ r.dirty }}</span> }
             } @else { <span class="dirty">not a git repo</span> }
             @if (r.primary) { <span class="tag">cwd</span> }
@@ -129,16 +131,16 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         <button class="meter" (click)="agent.refreshFiles()" [disabled]="agent.refreshingFiles()" [title]="filesTooltip()"
           [attr.aria-label]="'Files available to mention: ' + fs.total + '. Click to refresh the list.'">
           <span class="at">&#64;</span> {{ fs.total.toLocaleString() }} {{ fs.total === 1 ? 'file' : 'files' }}
-          @if (filesProblem()) { <span class="warn" aria-hidden="true">⚠</span> }
+          @if (filesProblem()) { <span class="warn"><app-icon name="triangle-alert" /></span> }
           <span class="muted">· {{ fs.builtAt ? agoText(fs.builtAt) : 'listing…' }}</span>
-          <span class="re" [class.spin]="agent.refreshingFiles() || fs.refreshing" aria-hidden="true">↻</span>
+          <span class="re" [class.spin]="agent.refreshingFiles() || fs.refreshing"><app-icon name="refresh-cw" /></span>
         </button>
       }
       <span class="model">{{ agent.model() }}</span>
       <span class="dot" [class.on]="agent.connected()" [title]="agent.connected() ? 'Connected' : 'Not connected to the RinAgent server'"></span>
     </div>
     <div class="convbar">
-      <span class="conv-ic" aria-hidden="true">💬</span>
+      <span class="conv-ic"><app-icon name="message-square" /></span>
       @if (renaming()) {
         <input #nameBox class="conv-input" [value]="agent.sessionTitle()" maxlength="120" aria-label="Conversation name"
           (keydown.enter)="saveName(nameBox.value)" (keydown.escape)="renaming.set(false); $event.stopPropagation()"
@@ -146,7 +148,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       } @else if (agent.sessionId()) {
         <button class="conv-name" [class.auto]="!agent.sessionTitleCustom()" (click)="startRename()"
           [title]="agent.sessionTitleCustom() ? 'Rename this conversation' : 'Named automatically. Click to give it your own name (History shows it too)'">
-          {{ agent.sessionTitle() || 'Untitled conversation' }}<span class="conv-edit" aria-hidden="true">✎</span></button>
+          {{ agent.sessionTitle() || 'Untitled conversation' }}<span class="conv-edit"><app-icon name="pencil" /></span></button>
       } @else {
         <span class="conv-name auto" title="It gets a name after your first message">New conversation</span>
       }
@@ -166,7 +168,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
           </div>
         }
         <button (click)="panel.set('changes')" [disabled]="!workspaceId()" title="Review uncommitted changes in every repo">
-          Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
+          <app-icon name="git-compare" /> Changes @if (dirtyCount()) { <span class="badge">{{ dirtyCount() }}</span> }
         </button>
         <button (click)="theme.focus.set(false)" title="Show the top bars again (Ctrl+Shift+F)">⤡ Exit focus</button>
       </div>
@@ -200,7 +202,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     @if (nightNote(); as n) {
       <div class="night" role="status">
         <span>{{ n }}</span>
-        <button (click)="dismissNight()" aria-label="Dismiss" title="Dismiss for tonight">✕</button>
+        <button (click)="dismissNight()" aria-label="Dismiss" title="Dismiss for tonight"><app-icon name="x" /></button>
       </div>
     }
     <main #scroller [class.motif]="!agent.entries().length && !!workspaceId()" [style.--motif]="motifBg()">
@@ -210,13 +212,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             @if (theme.persona()) { <span class="greet-emoji" aria-hidden="true">{{ theme.current().emoji }}</span> }
             <p class="greet-line">{{ greeting() }}</p>
             <p class="hint">Use <b>&#64;</b> to point at a file in any of this workspace's folders, or paste a screenshot.
-              New here? Click <b>? Help</b> at the top right.</p>
+              New here? Click <b>Help</b> at the top right.</p>
           </div>
         } @else if (workspaces().length) {
           <div class="greet">
             <p class="greet-line">No workspace open.</p>
             <div class="open-list">
-              @for (w of ordered(); track w.id) { <button (click)="open(w.id)">{{ w.task ? '⎇ ' + w.task.name : w.name }}</button> }
+              @for (w of ordered(); track w.id) { <button (click)="open(w.id)">@if (w.task) { <app-icon name="git-branch" /> } @else { <app-icon name="folder" /> } {{ w.task ? w.task.name : w.name }}</button> }
             </div>
             <p class="hint">Open one, or several: each gets its own tab, and they can all work at once.</p>
           </div>
@@ -228,6 +230,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             <button type="button" class="fold" [class.open]="expanded().has(item.key)" (click)="toggleFold(item.key)"
               [attr.aria-expanded]="expanded().has(item.key)" [title]="expanded().has(item.key) ? 'Fold these steps' : 'Show each step'">
               <span class="tri" aria-hidden="true">▸</span>
+              <span class="ficons">@for (n of foldIcons(g); track n) { <app-icon [name]="n" /> }</span>
               <span>{{ g.summary }}</span>
               @if (g.added || g.removed) { <span class="plus">+{{ g.added }}</span> <span class="minus">−{{ g.removed }}</span> }
               @if (g.failed) { <span class="minus">· {{ g.failed }} failed</span> }
@@ -265,14 +268,14 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
             <div class="tool" [class.err]="e.isError">
               <div class="tool-head" (click)="agent.toggle(e)">
                 <span class="state">{{ e.result === undefined ? '◌' : e.isError ? '✗' : '✓' }}</span>
-                <b>{{ e.name }}</b> <span class="muted mono">{{ e.diff?.path ?? summary(e.name, e.input) }}</span>
+                <span class="tic"><app-icon [name]="toolIcon(e.name)" /></span><b>{{ e.name }}</b> <span class="muted mono">{{ e.diff?.path ?? summary(e.name, e.input) }}</span>
                 @if (e.diff) {
                   <span class="stats">@if (e.diff.created) { <span class="muted">new file</span> }
                     <span class="plus">+{{ e.diff.added }}</span> <span class="minus">−{{ e.diff.removed }}</span></span>
                 }
                 @if (fileOf(e.input) && theme.editor() !== 'off') {
                   <button class="open" [class.push]="!e.diff" (click)="$event.stopPropagation(); openTool(e)"
-                    title="Open in your editor{{ e.diff ? ', at the first change' : '' }}">Open</button>
+                    title="Open in your editor{{ e.diff ? ', at the first change' : '' }}"><app-icon name="external-link" /> Open</button>
                 }
               </div>
               @if (isOpen(e)) {
@@ -304,7 +307,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
                   </div>
                 }
               } @else {
-                <div>Allow <b>{{ e.toolName }}</b>? <span class="muted mono">{{ summary(e.toolName, e.input) }}</span></div>
+                <div>Allow <span class="tic"><app-icon [name]="toolIcon(e.toolName)" /></span><b>{{ e.toolName }}</b>? <span class="muted mono">{{ summary(e.toolName, e.input) }}</span></div>
                 @if (proposed(e.input)) {
                   <app-diff-view class="preview" [patch]="proposed(e.input)!" [path]="e.input.file_path"
                     [openPath]="e.toolName === 'Write' ? undefined : fileOf(e.input)" />
@@ -417,7 +420,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         </span>
       }
       @if (agent.modeNote()) {
-        <div class="mode-note" role="status">⚠ {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss">✕</button></div>
+        <div class="mode-note" role="status"><app-icon name="triangle-alert" /> {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss"><app-icon name="x" /></button></div>
       }
       <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" [beforeSend]="checkSend" />
       @if (ctx(); as c) {
@@ -441,7 +444,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         </button>
         <span class="mode-label">
           <b>Auto</b>
-          <span class="muted">{{ agent.modeSwitching() ? 'switching…' : autoOn() ? 'Claude decides' : modeName(agent.mode()) }}</span>
+          <span class="muted">@if (!agent.modeSwitching()) { <app-icon [name]="modeIcon()" /> } {{ agent.modeSwitching() ? 'switching…' : autoOn() ? 'Claude decides' : modeName(agent.mode()) }}</span>
         </span>
       </div>
       @if (agent.busy()) {
@@ -623,6 +626,10 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .tool { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
     .tool.err { border-color: var(--red); }
     .tool-head { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 6px; align-items: baseline; }
+    .tic { display: inline-flex; color: var(--accent); align-self: center; margin-right: -1px; }
+    .permission .tic, .perm .tic { margin: 0 3px 0 4px; vertical-align: -0.1em; }
+    .ficons { display: inline-flex; gap: 3px; color: var(--muted); }
+    .ficons app-icon { --icon-size: 13px; }
     .tool-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
     .stats { margin-left: auto; font-size: 12px; }
     .plus { color: var(--green); } .minus { color: var(--red); }
@@ -834,6 +841,17 @@ export class AppComponent {
   editing = signal<string | null>(null);
   creatingTask = signal(false);
   modeName = (m: string) => MODE_NAMES[m] ?? m;
+  toolIcon = toolIcon;
+  /** The footer's mode, as an icon: ask first, accept edits, plan, Claude decides. */
+  modeIcon = computed<IconName>(() => {
+    if (this.autoOn()) return 'zap';
+    return ({ acceptEdits: 'file-pen-line', plan: 'map', auto: 'zap' } as Record<string, IconName>)[this.agent.mode()] ?? 'shield';
+  });
+  /** Up to three different tool icons for a folded group of steps. */
+  foldIcons(g: FoldGroup): IconName[] {
+    const names = g.entries.map((e) => (e.kind === 'tool' ? e.name : e.kind === 'permission' ? e.toolName : '')).filter(Boolean);
+    return [...new Set(names.map(toolIcon))].slice(0, 3);
+  }
   autoOn = computed(() => this.agent.mode() === 'auto');
   modeTooltip = computed(() =>
     `Auto mode: Claude decides whether each action is safe and only asks you when it's unsure.\n` +

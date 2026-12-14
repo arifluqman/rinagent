@@ -175,7 +175,7 @@ Mentioning a file makes sure Claude reads it first. It's the quickest way to say
 
 **Can't find a file?** The list of files you can mention updates by itself when you open a workspace, after each
 Claude run, and in the background about once a minute. If you've just created a file outside RinAgent (in your
-editor, say), click **↻ Refresh** at the bottom of the @ list, or the **@ … files** button on the right of the second row.
+editor, say), click **Refresh** at the bottom of the @ list, or the **@ … files** button on the right of the second row.
 Hover over that button to see how many files each folder has and when the list was last updated.
 
 Only files in **git repos** can be listed (new files count too, as long as `.gitignore` doesn't exclude them). If a folder
@@ -237,7 +237,7 @@ Code is coloured for its language (C#, TypeScript, HTML, CSS/SCSS, SQL, JSON, Po
 Click the card header to fold it away.
 
 **For the full picture**, click **Changes** at the top (the number shows how many files are changed). Its **Uncommitted**
-view has every uncommitted change in every folder, file by file. Click a file to open its diff, and **↻ Refresh** to update.
+view has every uncommitted change in every folder, file by file. Click a file to open its diff, and **Refresh** to update.
 The **Commits** view next to it lists recent commits (see below). Each folder appears as soon as it's ready, so a small repo doesn't wait for a big one. While a folder loads, you see
 what it's doing (*Comparing with the last commit*, then *Reading new files 37 / 120*) and, after two seconds, for how long.
 
@@ -245,10 +245,10 @@ Files are listed by name only. Hover over one to see its full path, or click **F
 for every file (click **File names** to go back; RinAgent remembers your choice). If two changed files share a name,
 such as two `index.ts`, the folder each one is in appears beside it.
 
-Prefer before-and-after next to each other? Click **◫ Side by side** in the Changes panel (or set **Diffs** in the theme menu,
+Prefer before-and-after next to each other? Click **Side by side** in the Changes panel (or set **Diffs** in the theme menu,
 see [section 11](#11-change-the-theme-and-appearance)). Removed lines then show on the left and their replacements on the right.
 
-**One screen?** Click **⇥ Dock** in the panel's title bar. *Changes* (and *History* and *Help*) then open as a column beside
+**One screen?** Click **Dock** in the panel's title bar. *Changes* (and *History* and *Help*) then open as a column beside
 the conversation instead of covering it, so you can read Claude's reply and the diff together. Drag the panel's left edge to
 make it wider or narrower (double-click the edge to reset). Click **⇤ Float** to go back. RinAgent remembers both.
 
@@ -425,7 +425,7 @@ conversation's strip. Focus mode hides it with the other top bars.
 
 ## 10. Reading the screen
 
-**Top row:** one tab per open workspace (with **✎** to edit the active one) · **＋** to open more · **Changes** · **History** · **New session** · **? Help**
+**Top row:** one tab per open workspace (with **✎** to edit the active one) · **＋** to open more · **Changes** · **History** · **New session** · **Help**
 (see [Several workspaces at once](#several-workspaces-at-once-tabs))
 
 **Coloured stripe** (very top, if the workspace has a colour) and the **Typing into …** tag above the message box: which

@@ -1,3 +1,4 @@
+import { IconComponent } from './icon.component';
 import { Component, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AgentService, FolderListing } from './agent.service';
@@ -6,7 +7,7 @@ import { AgentService, FolderListing } from './agent.service';
 @Component({
   selector: 'app-folder-picker',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, IconComponent],
   template: `
     <div class="backdrop" (click)="cancel.emit()">
       <div class="dialog" (click)="$event.stopPropagation()">
@@ -19,14 +20,14 @@ import { AgentService, FolderListing } from './agent.service';
         <ul>
           @for (f of listing()?.folders ?? []; track f.path) {
             <li (click)="load(f.path)" (dblclick)="choose(f.path)">
-              <span class="icon">{{ f.isGitRepo ? '⎇' : '📁' }}</span>{{ f.name }}
+              <span class="icon"><app-icon [name]="f.isGitRepo ? 'git-branch' : 'folder'" /></span>{{ f.name }}
               @if (f.isGitRepo) { <span class="git">git repo</span> }
             </li>
           } @empty { <li class="muted">No sub-folders</li> }
         </ul>
         <div class="actions">
           <span class="muted">
-            @if (listing()?.path) { {{ listing()?.isGitRepo ? '⎇ git repo · ' : '' }}{{ listing()?.path }} }
+            @if (listing()?.path) { @if (listing()?.isGitRepo) { <app-icon name="git-branch" /> git repo · } {{ listing()?.path }} }
           </span>
           <button type="button" (click)="cancel.emit()">Cancel</button>
           <button type="button" class="primary" [disabled]="!listing()?.path" (click)="choose(listing()!.path!)">Use this folder</button>

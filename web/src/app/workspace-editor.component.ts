@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AgentService, WorkspaceConfig, WorkspaceRoot } from './agent.service';
+import { IconComponent } from './icon.component';
 import { FolderPickerComponent } from './folder-picker.component';
 import { THEMES } from './themes';
 import { COLOR_EMOJI, COLOR_HEX, COLOR_NAMES, rootColor } from './colors';
@@ -10,7 +11,7 @@ import { desktop } from './desktop';
 @Component({
   selector: 'app-workspace-editor',
   standalone: true,
-  imports: [FormsModule, FolderPickerComponent],
+  imports: [FormsModule, FolderPickerComponent, IconComponent],
   template: `
     <div class="backdrop">
       <div class="dialog">
@@ -55,7 +56,7 @@ import { desktop } from './desktop';
                 <input class="mono" [(ngModel)]="r.path" placeholder="D:\\src\\my-app" />
                 <button type="button" (click)="browse(i)">Browse…</button>
               </div>
-              <button type="button" class="x" (click)="remove(i)" [disabled]="model.roots.length === 1" title="Remove">✕</button>
+              <button type="button" class="x" (click)="remove(i)" [disabled]="model.roots.length === 1" title="Remove" aria-label="Remove this folder"><app-icon name="x" /></button>
             </div>
           }
           <button type="button" (click)="add()">+ Add folder</button>
