@@ -51,9 +51,9 @@ descriptions and lines are original, and member names are used only to say which
 - **Commit and commit history.** The Changes panel commits ticked files in each repo with one message
   (`git commit --only` with the paths, so other staged work stays out; new files are added first and un-added if a hook
   rejects the commit). *Draft with Claude* is a one-off `query()` on `haiku` with no tools, no settings and
-  `persistSession: false`, given the ticked diffs (~6k tokens max) and recent subjects. The Commits view merges
-  `git log` of every repo by time (paged by per-repo skip counts), marks unpushed commits (`@{u}..HEAD`), and marks commits
-  made during a reply (HEAD before/after each turn, stored in `claude-commits.json`); see `server/src/commits.ts`.
+  `persistSession: false`, given the ticked diffs (~6k tokens max) and recent subjects. The Commits view shows one
+  repo at a time (its `git` calls run in parallel), marks unpushed commits (`@{u}..HEAD`), and marks commits made during a
+  reply (HEAD before/after each turn, stored in `claude-commits.json`); see `server/src/commits.ts`.
 - **Workspace tabs.** Several workspaces open at once, each with its own WebSocket and Claude Code process
   (`web/src/app/session.ts`; `agent.service.ts` keeps the tab list and exposes the active one). Tabs show live status;
   the window title, favicon and taskbar show the most urgent tab, and the desktop app notifies per tab

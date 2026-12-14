@@ -27,7 +27,7 @@ export interface CommitRow {
   merge: boolean; pushed: boolean | null; claude: boolean;
 }
 export interface RepoLogInfo { alias: string; label: string; branch: string | null; upstream: string | null; error?: string }
-export interface CommitLog { commits: CommitRow[]; repos: RepoLogInfo[]; skip: Record<string, number>; more: boolean }
+export interface CommitLog { repo: RepoLogInfo; commits: CommitRow[]; skip: number; more: boolean; unpushedCount: number }
 export interface CommitDetail { sha: string; body: string; parents: number; files: ChangedFile[]; trimmed: boolean }
 export interface CommitResult { alias: string; label: string; ok: boolean; sha?: string; files: number; error?: string }
 /** Files to commit, per folder alias. */
@@ -246,17 +246,15 @@ export class AgentService {
 
   // ---- Changes panel: commits ----
   private wsUrl(rest: string) { return `/api/workspaces/${encodeURIComponent(this.currentWorkspaceId() ?? "")}${rest}`; }
-  commitLog(skip: Record<string, number> = {}): Observable<CommitLog> {
-    return this.http.get<CommitLog>(this.wsUrl('/commits'), { params: { skip: JSON.stringify(skip) } });
+  /** One repo's newest commits; `skip` (from the last answer) for older ones. */
+  commitLog(alias: string, skip = 0): Observable<CommitLog> {
+    return this.http.get<CommitLog>(this.wsUrl(`/commits/${encodeURIComponent(alias)}`), { params: { skip } });
   }
   commitDetail(alias: string, sha: string): Observable<CommitDetail> {
     return this.http.get<CommitDetail>(this.wsUrl(`/commits/${encodeURIComponent(alias)}/${encodeURIComponent(sha)}`));
   }
   commit(message: string, files: FilePick): Observable<CommitResult[]> {
     return this.http.post<CommitResult[]>(this.wsUrl('/commit'), { message, files });
-  }
-  draftTokens(files: FilePick): Observable<{ tokens: number }> {
-    return this.http.get<{ tokens: number }>(this.wsUrl('/commit/draft'), { params: { files: JSON.stringify(files) } });
   }
   draftMessage(files: FilePick): Observable<{ message: string; costUsd?: number }> {
     return this.http.post<{ message: string; costUsd?: number }>(this.wsUrl('/commit/draft'), { files });

@@ -67,24 +67,33 @@ export interface CommitRow {
   claude: boolean;
 }
 export interface RepoLogInfo { alias: string; label: string; branch: string | null; upstream: string | null; error?: string }
-export interface CommitLog { commits: CommitRow[]; repos: RepoLogInfo[]; skip: Record<string, number>; more: boolean }
+export interface CommitLog { repo: RepoLogInfo; commits: CommitRow[]; skip: number; more: boolean; /** Commits not on the remote branch yet (up to 1000). */ unpushedCount: number }
 
 const SEP = "\x1f", END = "\x1e";
+const ok = (p: Promise<string>) => p.then((s) => s.trim(), () => null);
 
-async function repoLog(r: WorkspaceRoot, skip: number, limit: number) {
-  const info: RepoLogInfo = { alias: r.alias, label: r.label, branch: null, upstream: null };
-  if (!(await headOf(r.path))) {
-    const isRepo = await git(r.path, ["rev-parse", "--git-dir"]).then(() => true, () => false);
-    return { info: { ...info, ...(isRepo ? {} : { error: "Not a git repository" }) }, rows: [] as CommitRow[] };
+/**
+ * One repo's newest commits on its current branch, `limit` at a time (`skip` = how many the page already has).
+ * The git commands run side by side: on Windows each one takes a moment just to start.
+ */
+export async function repoLog(r: WorkspaceRoot, skip = 0, limit = 50): Promise<CommitLog> {
+  const repo: RepoLogInfo = { alias: r.alias, label: r.label, branch: null, upstream: null };
+  const [heads, upstream, unpushedOut, out] = await Promise.all([
+    ok(git(r.path, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"])), // "<sha>\n<branch>" (fails when there are no commits yet)
+    ok(git(r.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])),
+    ok(git(r.path, ["rev-list", "-n", "1000", "@{u}..HEAD"])),
+    ok(git(r.path, ["log", `--format=%H${SEP}%h${SEP}%an${SEP}%at${SEP}%P${SEP}%D${SEP}%s${END}`, `--skip=${skip}`, "-n", String(limit + 1), "HEAD"])),
+  ]);
+  if (!heads) {
+    const isRepo = await ok(git(r.path, ["rev-parse", "--git-dir"]));
+    return { repo: isRepo ? repo : { ...repo, error: "Not a git repository" }, commits: [], skip, more: false, unpushedCount: 0 };
   }
-  info.branch = (await git(r.path, ["branch", "--show-current"]).catch(() => "")).trim() || null;
-  info.upstream = (await git(r.path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => "")).trim() || null;
-  const unpushed = info.upstream
-    ? new Set((await git(r.path, ["rev-list", "-n", "1000", "@{u}..HEAD"]).catch(() => "")).split("\n").filter(Boolean))
-    : null;
-  const out = await git(r.path, ["log", `--format=%H${SEP}%h${SEP}%an${SEP}%at${SEP}%P${SEP}%D${SEP}%s${END}`, `--skip=${skip}`, `-n`, String(limit), "HEAD"]);
+  const branch = heads.split("\n")[1]?.trim();
+  repo.branch = branch && branch !== "HEAD" ? branch : null;
+  repo.upstream = upstream || null;
+  const unpushed = repo.upstream ? new Set((unpushedOut ?? "").split("\n").filter(Boolean)) : null;
   const mine = new Set(marks[repoKey(r.path)] ?? []);
-  const rows = out.split(END).map((s) => s.replace(/^\n/, "")).filter(Boolean).map((line): CommitRow => {
+  const rows = (out ?? "").split(END).map((s) => s.replace(/^\n/, "")).filter(Boolean).map((line): CommitRow => {
     const [sha, short, author, at, parents, refs, subject] = line.split(SEP);
     return {
       alias: r.alias, sha, short, author, time: Number(at), subject: subject ?? "",
@@ -94,22 +103,8 @@ async function repoLog(r: WorkspaceRoot, skip: number, limit: number) {
       claude: mine.has(sha),
     };
   });
-  return { info, rows };
-}
-
-/**
- * The newest `limit` commits on the current branch of every repo in the workspace, merged by time.
- * `skip` says how many of each repo's commits the page already has (it sends back the `skip` it got last time).
- */
-export async function workspaceLog(ws: Workspace, skip: Record<string, number> = {}, limit = 50): Promise<CommitLog> {
-  const per = await Promise.all(ws.roots.map((r) => repoLog(r, skip[r.alias] ?? 0, limit + 1).catch((e) => ({
-    info: { alias: r.alias, label: r.label, branch: null, upstream: null, error: String(e?.message ?? e) } as RepoLogInfo, rows: [] as CommitRow[],
-  }))));
-  const all = per.flatMap((p) => p.rows).sort((a, b) => b.time - a.time);
-  const commits = all.slice(0, limit);
-  const next = { ...skip };
-  for (const c of commits) next[c.alias] = (next[c.alias] ?? 0) + 1;
-  return { commits, repos: per.map((p) => p.info), skip: next, more: all.length > limit };
+  const commits = rows.slice(0, limit);
+  return { repo, commits, skip: skip + commits.length, more: rows.length > limit, unpushedCount: unpushed?.size ?? 0 };
 }
 
 // ---------- one commit ----------
@@ -218,11 +213,6 @@ export async function draftPrompt(ws: Workspace, pick: Record<string, string[]>)
     styles.length ? `\nRecent commit subjects:\n${styles.join("\n\n")}` : "",
     `\nChanges:\n${parts.join("\n\n")}`,
   ].join("\n");
-}
-
-/** Roughly how many tokens a draft sends (the prompt plus Claude Code's own short system prompt). */
-export function draftTokens(prompt: string) {
-  return Math.ceil(prompt.length / 3.5) + 3000;
 }
 
 export async function draftMessage(ws: Workspace, pick: Record<string, string[]>, claudeExecutable?: string): Promise<{ message: string; costUsd?: number }> {

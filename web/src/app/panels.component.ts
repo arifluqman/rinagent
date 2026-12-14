@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnInit, Output, ViewChild, inject, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnInit, Output, ViewChild, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { AgentService, CommitResult, FilePick, RootChanges, SessionSummary } from './agent.service';
 import { CommitLogComponent } from './commits.component';
@@ -91,7 +91,7 @@ function readView(): 'uncommitted' | 'commits' {
     <app-drawer title="Changes" (closed)="closed.emit()">
       <div actions class="views" role="tablist" aria-label="Changes panel view">
         <button role="tab" [attr.aria-selected]="view() === 'uncommitted'" [class.on]="view() === 'uncommitted'" (click)="setView('uncommitted')"
-          title="Files changed since the last commit">Uncommitted@if (fileCount()) { <span class="n">{{ fileCount() }}</span> }</button>
+          title="Files changed since the last commit">Uncommitted@if (tabCount()) { <span class="n">{{ tabCount() }}</span> }</button>
         <button role="tab" [attr.aria-selected]="view() === 'commits'" [class.on]="view() === 'commits'" (click)="setView('commits')"
           title="Recent commits on each repo's current branch">Commits</button>
       </div>
@@ -247,7 +247,11 @@ export class ChangesPanelComponent implements OnInit {
   // ---- views ----
   @ViewChild('logView') log?: CommitLogComponent;
   view = signal<'uncommitted' | 'commits'>(readView());
-  setView(v: 'uncommitted' | 'commits') { this.view.set(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } }
+  setView(v: 'uncommitted' | 'commits') {
+    this.view.set(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
+    if (v === 'uncommitted' && !this.loaded && !this.loading()) this.load();
+  }
 
   // ---- what to commit: every file is ticked unless you untick it ----
   private unpicked = signal(new Set<string>());
@@ -256,7 +260,6 @@ export class ChangesPanelComponent implements OnInit {
     const s = new Set(this.unpicked());
     on ? s.delete(alias + '\0' + p) : s.add(alias + '\0' + p);
     this.unpicked.set(s);
-    this.refreshTokens();
   }
   allPicked = (r: RootChanges) => r.files.every((f) => this.picked(r.alias, f.path));
   somePicked = (r: RootChanges) => !this.allPicked(r) && r.files.some((f) => this.picked(r.alias, f.path));
@@ -264,7 +267,6 @@ export class ChangesPanelComponent implements OnInit {
     const s = new Set(this.unpicked());
     for (const f of r.files) on ? s.delete(r.alias + '\0' + f.path) : s.add(r.alias + '\0' + f.path);
     this.unpicked.set(s);
-    this.refreshTokens();
   }
   /** The ticked files, per repo. */
   pickedFiles(): FilePick {
@@ -313,16 +315,25 @@ export class ChangesPanelComponent implements OnInit {
   // ---- Draft with Claude ----
   drafting = signal(false);
   draftNote = signal('');
-  draftTokens = signal<number | null>(null);
   private lastDraft = '';
-  private tokenTimer?: ReturnType<typeof setTimeout>;
-  private refreshTokens() {
-    clearTimeout(this.tokenTimer);
-    this.tokenTimer = setTimeout(() => {
-      if (!this.pickedCount()) { this.draftTokens.set(null); return; }
-      this.agent.draftTokens(this.pickedFiles()).subscribe({ next: (r) => this.draftTokens.set(r.tokens), error: () => this.draftTokens.set(null) });
-    }, 400);
-  }
+  /**
+   * About how many tokens a draft sends, from the diffs already on screen (no second trip to git). Same recipe as the
+   * server's prompt: the file list, the diffs up to ~24k characters, the instructions and recent subjects, and Claude
+   * Code's own short system prompt.
+   */
+  draftTokens = computed(() => {
+    const pick = this.pickedFiles();
+    let chars = 1200, budget = 24_000;
+    for (const r of this.roots()) {
+      for (const f of r.files) {
+        if (!pick[r.alias]?.includes(f.path)) continue;
+        chars += f.path.length + 24;
+        const p = Math.min(f.patch.length, Math.max(budget, 0));
+        chars += p; budget -= p;
+      }
+    }
+    return chars > 1200 ? Math.ceil(chars / 3.5) + 3000 : null;
+  });
   draft() {
     if (this.message.trim() && this.message !== this.lastDraft && !confirm('Replace the message you wrote with Claude\u2019s draft?')) return;
     this.drafting.set(true);
@@ -341,15 +352,18 @@ export class ChangesPanelComponent implements OnInit {
   ngOnInit() {
     this.wsId = this.agent.currentWorkspaceId() ?? '';
     this.message = this.agent.commitMessages.get(this.wsId) ?? '';
-    this.load();
+    if (this.view() === 'uncommitted') this.load(); // the Commits view doesn't need the (slow on big repos) scan
   }
+  private loaded = false;
+  /** The Uncommitted tab's number: the list's, once loaded; before that, the folder chips' count. */
+  tabCount = computed(() => (this.roots().length ? this.roots().reduce((n, r) => n + r.files.length, 0) : this.agent.roots().reduce((n, r) => n + (r.dirty || 0), 0)));
 
   load() {
     this.loading.set(true);
     this.agent.changes().subscribe({
       next: (r) => {
         this.roots.set(r);
-        this.refreshTokens();
+        this.loaded = true;
         // open everything when there are only a few files
         const total = r.reduce((n, x) => n + x.files.length, 0);
         if (total <= 5) this.open.set(new Set(r.flatMap((x) => x.files.map((f) => x.alias + f.path))));

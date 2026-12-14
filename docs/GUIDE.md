@@ -314,14 +314,16 @@ Commits use your normal git name and email. RinAgent doesn't push: push from you
 
 ### See recent commits
 
-**Changes → Commits** lists the newest commits on each folder's current branch, all folders in one list, newest first.
-The dot's colour shows which folder each one is in. **Show older commits** loads more.
+**Changes → Commits** lists the newest commits on a folder's current branch, newest first. With several folders, pick
+one at the top (**Frontend**, **Backend**…); RinAgent remembers your pick for each workspace and starts on the `cwd`
+folder. Under it you see the branch and whether it's pushed. **Show older commits** loads more.
 
 | You see | It means |
 |---|---|
 | `develop`, `🏷 v1.2` | Branches and tags pointing at that commit |
 | **✻** | Made while Claude was running a reply (Claude committed it) |
 | **not pushed** | Only on this computer so far |
+| **· 2 commits not pushed to origin/develop** (top) | How far your branch is ahead of the remote |
 | **· not on the remote yet** (top) | The branch has never been pushed |
 
 Click a commit to see its full message and what it changed, file by file, with **Open** buttons. For a merge you see what

@@ -22,26 +22,30 @@ export function when(seconds: number, now = Date.now()) {
   standalone: true,
   imports: [DiffViewComponent],
   template: `
-    <div class="repos">
-      @for (r of repos(); track r.alias) {
-        <span class="repo">
-          <b [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</b>
-          @if (r.error) { <span class="err">{{ r.error }}</span> }
-          @else if (r.branch) {
-            <span class="mono">⎇ {{ r.branch }}</span>
-            @if (!r.upstream) { <span class="muted" title="git push -u creates it">· not on the remote yet</span> }
-            @else if (unpushed()[r.alias]) { <span class="muted">· {{ unpushed()[r.alias] }}{{ more() ? '+' : '' }} not pushed to {{ r.upstream }}</span> }
-            @else { <span class="muted">· up to date with {{ r.upstream }}</span> }
-          } @else { <span class="muted">no commits yet</span> }
-        </span>
-      }
-    </div>
+    @if (agent.roots().length > 1) {
+      <div class="pick" role="tablist" aria-label="Repository">
+        @for (r of agent.roots(); track r.alias) {
+          <button role="tab" [class.on]="r.alias === alias()" [attr.aria-selected]="r.alias === alias()" (click)="choose(r.alias)">
+            <span class="dot" [style.background]="agent.aliasColors()[r.alias]"></span>{{ r.label }}</button>
+        }
+      </div>
+    }
+    @if (repo(); as r) {
+      <div class="repoline">
+        @if (r.error) { <span class="err">{{ r.error }}</span> }
+        @else if (r.branch || commits().length) {
+          <span class="mono">⎇ {{ r.branch ?? 'detached HEAD' }}</span>
+          @if (!r.upstream) { <span class="muted" title="git push -u creates it">· not on the remote yet</span> }
+          @else if (unpushed()) { <span class="muted">· {{ unpushed() }} commit{{ unpushed() === 1 ? '' : 's' }} not pushed to {{ r.upstream }}</span> }
+          @else { <span class="muted">· up to date with {{ r.upstream }}</span> }
+        } @else { <span class="muted">No commits yet.</span> }
+      </div>
+    }
     @if (error()) { <div class="err">{{ error() }}</div> }
     @for (c of commits(); track c.alias + c.sha) {
       @let key = c.alias + c.sha;
       <div class="commit" [class.open]="openKey() === key">
         <button class="row" (click)="toggle(c)" [attr.aria-expanded]="openKey() === key">
-          <span class="dot" [style.background]="agent.aliasColors()[c.alias]" [title]="label(c.alias)"></span>
           <span class="sha mono">{{ c.short }}</span>
           <span class="subject">{{ c.subject }}</span>
           @for (ref of c.refs; track ref) { <span class="ref mono">{{ ref }}</span> }
@@ -85,8 +89,10 @@ export function when(seconds: number, now = Date.now()) {
     @else if (more()) { <button class="more" (click)="load(true)">Show older commits</button> }
   `,
   styles: [`
-    .repos { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; font-size: 13px; }
-    .repo { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+    .pick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .pick button { display: inline-flex; align-items: center; gap: 7px; padding: 3px 12px; border-radius: 14px; color: var(--muted); background: transparent; }
+    .pick button.on { color: var(--heading); background: var(--panel-2); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+    .repoline { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
     .commit { border-bottom: 1px solid var(--border); }
     .row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: none; border-radius: 0;
       background: transparent; padding: 7px 4px; font-size: 13px; }
@@ -120,37 +126,55 @@ export class CommitLogComponent implements OnInit {
   when = when;
 
   commits = signal<CommitRow[]>([]);
-  repos = signal<RepoLogInfo[]>([]);
+  repo = signal<RepoLogInfo | null>(null);
+  unpushed = signal(0);
   more = signal(false);
   loading = signal(false);
   error = signal('');
-  private skip: Record<string, number> = {};
-  /** Commits not pushed yet, per repo (among those loaded). */
-  unpushed = computed(() => {
-    const n: Record<string, number> = {};
-    for (const c of this.commits()) if (c.pushed === false) n[c.alias] = (n[c.alias] ?? 0) + 1;
-    return n;
-  });
+  private skip = 0;
+  private loadId = 0;
+
+  /** The repo shown: the one you picked last in this workspace, else the workspace's primary folder. */
+  alias = signal('');
+  private get pickKey() { return `rinagent.commitsRepo.${this.agent.currentWorkspaceId() ?? ''}`; }
+  private initialAlias() {
+    const roots = this.agent.roots();
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(this.pickKey); } catch { /* ignore */ }
+    return roots.find((r) => r.alias === saved)?.alias ?? roots.find((r) => r.primary)?.alias ?? roots[0]?.alias ?? '';
+  }
+  choose(alias: string) {
+    if (alias === this.alias()) return;
+    this.alias.set(alias);
+    try { localStorage.setItem(this.pickKey, alias); } catch { /* ignore */ }
+    this.reload();
+  }
 
   openKey = signal('');
   detail = signal<CommitDetail | null>(null);
   openFiles = signal(new Set<string>());
 
-  ngOnInit() { this.load(); }
+  ngOnInit() { this.alias.set(this.initialAlias()); this.load(); }
 
-  /** First page (or, with `older`, the next one). */
+  /** First page of the chosen repo (or, with `older`, the next one). */
   load(older = false) {
+    const alias = this.alias();
+    if (!alias) return;
+    const id = ++this.loadId; // a quick switch between repos: only the last answer counts
     this.loading.set(true);
     this.error.set('');
-    this.agent.commitLog(older ? this.skip : {}).subscribe({
+    if (!older) { this.commits.set([]); this.repo.set(null); }
+    this.agent.commitLog(alias, older ? this.skip : 0).subscribe({
       next: (log: CommitLog) => {
+        if (id !== this.loadId) return;
         this.skip = log.skip;
-        this.repos.set(log.repos);
+        this.repo.set(log.repo);
+        this.unpushed.set(log.unpushedCount);
         this.commits.set(older ? [...this.commits(), ...log.commits] : log.commits);
         this.more.set(log.more);
         this.loading.set(false);
       },
-      error: (e) => { this.error.set(e?.error?.error ?? 'Could not read the commits.'); this.loading.set(false); },
+      error: (e) => { if (id !== this.loadId) return; this.error.set(e?.error?.error ?? 'Could not read the commits.'); this.loading.set(false); },
     });
   }
   reload() { this.openKey.set(''); this.load(); }
@@ -182,7 +206,6 @@ export class CommitLogComponent implements OnInit {
     return lines.slice(1).join('\n').trim();
   });
 
-  label(alias: string) { return this.repos().find((r) => r.alias === alias)?.label ?? alias; }
   private rootPath(alias: string) { return this.agent.roots().find((r) => r.alias === alias)?.path ?? ''; }
   abs(alias: string, rel: string) { return joinPath(this.rootPath(alias), rel); }
   openFile(alias: string, rel: string, patch: string) { this.opener.open(this.abs(alias, rel), firstChangedLine(patch)); }

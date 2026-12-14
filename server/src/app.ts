@@ -10,7 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import { commitDetail, commitFiles, draftMessage, draftPrompt, draftTokens, setMarksFile, workspaceLog } from "./commits.js";
+import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
 import { workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
 import { listFolders } from "./folders.js";
@@ -152,13 +152,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).map(([k, a]) => [k, Array.isArray(a) ? a.filter((x) => typeof x === "string") : []]));
   const fail = (res: express.Response, err: unknown) => res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
 
-  // Newest commits of every repo's current branch. ?skip={"fe":50,"be":12} (from the last answer) for the next page.
-  app.get("/api/workspaces/:id/commits", async (req, res) => {
+  // One repo's newest commits on its current branch. ?skip=50 (from the last answer) for older ones.
+  app.get("/api/workspaces/:id/commits/:alias", async (req, res) => {
     const ws = getWs(req.params.id);
-    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
-    let skip: Record<string, number> = {};
-    try { skip = JSON.parse(String(req.query.skip ?? "{}")); } catch { /* first page */ }
-    res.json(await workspaceLog(ws, skip));
+    const r = ws && rootOf(ws, req.params.alias);
+    if (!r) return void res.status(404).json({ error: "unknown workspace or folder" });
+    const skip = Math.max(0, Number(req.query.skip) || 0);
+    res.json(await repoLog(r, skip).catch((e) => ({ repo: { alias: r.alias, label: r.label, branch: null, upstream: null, error: String(e?.message ?? e) }, commits: [], skip, more: false, unpushedCount: 0 })));
   });
 
   // One commit: its message and diff.
@@ -176,12 +176,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     try { res.json(await commitFiles(ws, String(req.body?.message ?? ""), asPick(req.body?.files))); } catch (err) { fail(res, err); }
   });
 
-  // How many tokens "Draft with Claude" would send for these files (?files=JSON), and the draft itself (POST).
-  app.get("/api/workspaces/:id/commit/draft", async (req, res) => {
-    const ws = getWs(req.params.id);
-    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
-    try { res.json({ tokens: draftTokens(await draftPrompt(ws, asPick(JSON.parse(String(req.query.files ?? "{}"))))) }); } catch (err) { fail(res, err); }
-  });
+  // "Draft with Claude": a commit message for the ticked files.
   app.post("/api/workspaces/:id/commit/draft", async (req, res) => {
     const ws = getWs(req.params.id);
     if (!ws) return void res.status(404).json({ error: "unknown workspace" });
