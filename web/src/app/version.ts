@@ -1,2 +1,2 @@
 /** Must match API_VERSION in server/src/version.ts. */
-export const API_VERSION = 16;
+export const API_VERSION = 17;

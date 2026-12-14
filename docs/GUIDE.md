@@ -238,7 +238,8 @@ Click the card header to fold it away.
 
 **For the full picture**, click **Changes** at the top (the number shows how many files are changed). Its **Uncommitted**
 view has every uncommitted change in every folder, file by file. Click a file to open its diff, and **↻ Refresh** to update.
-The **Commits** view next to it lists recent commits (see below).
+The **Commits** view next to it lists recent commits (see below). Each folder appears as soon as it's ready, so a small repo doesn't wait for a big one. While a folder loads, you see
+what it's doing (*Comparing with the last commit*, then *Reading new files 37 / 120*) and, after two seconds, for how long.
 
 Files are listed by name only. Hover over one to see its full path, or click **Full paths** to show the folders
 for every file (click **File names** to go back; RinAgent remembers your choice). If two changed files share a name,

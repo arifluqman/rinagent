@@ -1,6 +1,7 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { AgentService, CommitDetail, CommitLog, CommitRow, RepoLogInfo } from './agent.service';
 import { DiffViewComponent } from './diff-view.component';
+import { LoadingComponent, SkeletonComponent } from './loading.component';
 import { firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { ThemeService } from './theme.service';
@@ -20,7 +21,7 @@ export function when(seconds: number, now = Date.now()) {
 @Component({
   selector: 'app-commit-log',
   standalone: true,
-  imports: [DiffViewComponent],
+  imports: [DiffViewComponent, LoadingComponent, SkeletonComponent],
   template: `
     @if (agent.roots().length > 1) {
       <div class="pick" role="tablist" aria-label="Repository">
@@ -44,7 +45,7 @@ export function when(seconds: number, now = Date.now()) {
     @if (error()) { <div class="err">{{ error() }}</div> }
     @for (c of commits(); track c.alias + c.sha) {
       @let key = c.alias + c.sha;
-      <div class="commit" [class.open]="openKey() === key">
+      <div class="commit rin-arrive" [class.open]="openKey() === key">
         <button class="row" (click)="toggle(c)" [attr.aria-expanded]="openKey() === key">
           <span class="sha mono">{{ c.short }}</span>
           <span class="subject">{{ c.subject }}</span>
@@ -56,7 +57,7 @@ export function when(seconds: number, now = Date.now()) {
         </button>
         @if (openKey() === key) {
           <div class="detail">
-            @if (!detail()) { <div class="muted">Loading…</div> }
+            @if (!detail()) { <app-loading label="Opening the commit" /> }
             @else {
               @if (bodyText(); as b) { <pre class="body">{{ b }}</pre> }
               @if (detail()!.parents > 1) { <div class="muted">A merge: showing what it brought into {{ c.refs[0] || 'the branch' }}.</div> }
@@ -85,7 +86,10 @@ export function when(seconds: number, now = Date.now()) {
     } @empty {
       @if (!loading() && !error()) { <div class="muted">No commits yet.</div> }
     }
-    @if (loading()) { <div class="muted">Loading…</div> }
+    @if (loading()) {
+      <app-loading [label]="commits().length ? 'Loading older commits' : 'Reading ' + (aliasLabel() || 'the') + ' history'" />
+      @if (!commits().length) { <app-skeleton [rows]="6" /> }
+    }
     @else if (more()) { <button class="more" (click)="load(true)">Show older commits</button> }
   `,
   styles: [`
@@ -136,6 +140,7 @@ export class CommitLogComponent implements OnInit {
 
   /** The repo shown: the one you picked last in this workspace, else the workspace's primary folder. */
   alias = signal('');
+  aliasLabel = computed(() => this.agent.roots().find((r) => r.alias === this.alias())?.label ?? '');
   private get pickKey() { return `rinagent.commitsRepo.${this.agent.currentWorkspaceId() ?? ''}`; }
   private initialAlias() {
     const roots = this.agent.roots();

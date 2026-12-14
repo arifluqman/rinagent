@@ -11,7 +11,7 @@ import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
-import { workspaceChanges } from "./diffs.js";
+import { repoChanges, workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
 import { listFolders } from "./folders.js";
 import { createTask, removeTaskWorktrees } from "./tasks.js";
@@ -144,6 +144,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const ws = getWs(req.params.id);
     if (!ws) return void res.status(404).json({ error: "unknown workspace" });
     res.json(await workspaceChanges(ws));
+  });
+
+  // One repo's uncommitted changes, streamed as lines of JSON: progress first ({"phase":…}), then {"result":…}.
+  // The panel asks for every repo at once and shows each as soon as it's ready.
+  app.get("/api/workspaces/:id/changes/:alias", async (req, res) => {
+    const ws = getWs(req.params.id);
+    const r = ws?.roots.find((x) => x.alias === req.params.alias);
+    if (!r) return void res.status(404).json({ error: "unknown workspace or folder" });
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Accel-Buffering", "no");
+    const line = (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
+    line({ result: await repoChanges(r, (p) => line(p)) });
+    res.end();
   });
 
   // ---- Changes panel: Commits view and committing ----

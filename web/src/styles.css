@@ -126,3 +126,6 @@ select { font: inherit; color: var(--text); background: var(--panel-2); border: 
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* A list arriving after loading: fades in (switched off with reduce-motion by the rule above). */
+.rin-arrive { animation: rin-enter .25s ease-out both; }

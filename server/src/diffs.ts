@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { createTwoFilesPatch } from "diff";
 import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
-import type { Workspace } from "./config.js";
+import type { Workspace, WorkspaceRoot } from "./config.js";
 
 const run = promisify(execFile);
 const MAX_BYTES = 1_000_000; // don't diff huge or generated files
@@ -145,25 +145,37 @@ export function parseGitDiff(out: string): ChangedFile[] {
   return files;
 }
 
-export async function workspaceChanges(ws: Workspace): Promise<RootChanges[]> {
-  return Promise.all(
-    ws.roots.map(async (r): Promise<RootChanges> => {
-      const base = { alias: r.alias, label: r.label, path: r.path };
-      try {
-        const hasHead = await git(r.path, "rev-parse", "--verify", "--quiet", "HEAD").then(() => true, () => false);
-        // Staged + unstaged changes against the last commit (or against the index in a brand-new repo).
-        const tracked = await git(r.path, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--no-color", "-M", "--no-ext-diff");
-        const files = parseGitDiff(tracked);
-        const untracked = (await git(r.path, "ls-files", "--others", "--exclude-standard")).split("\n").filter(Boolean);
-        for (const rel of untracked.slice(0, 200)) {
-          const text = readText(path.join(r.path, rel));
-          const patch = text === null ? "(binary or large file)" : createTwoFilesPatch("/dev/null", rel, "", text, "", "", { context: 3 });
-          files.push({ path: rel, status: "untracked", patch, ...countLines(text === null ? "" : patch) });
-        }
-        return { ...base, files };
-      } catch (err: any) {
-        return { ...base, files: [], error: String(err?.stderr || err?.message || err).trim() || "Not a git repo" };
+/** Progress while one repo is scanned: comparing with the last commit, then reading new files one by one. */
+export type ScanProgress = { phase: "diff" } | { phase: "untracked"; done: number; total: number };
+const MAX_UNTRACKED = 200;
+
+/** Everything uncommitted in one repo. `onProgress` hears how far it has got (for the panel's counter). */
+export async function repoChanges(r: WorkspaceRoot, onProgress?: (p: ScanProgress) => void): Promise<RootChanges> {
+  const base = { alias: r.alias, label: r.label, path: r.path };
+  try {
+    onProgress?.({ phase: "diff" });
+    const hasHead = await git(r.path, "rev-parse", "--verify", "--quiet", "HEAD").then(() => true, () => false);
+    // Staged + unstaged changes against the last commit (or against the index in a brand-new repo).
+    const tracked = await git(r.path, "diff", ...(hasHead ? ["HEAD"] : ["--cached"]), "--no-color", "-M", "--no-ext-diff");
+    const files = parseGitDiff(tracked);
+    const untracked = (await git(r.path, "ls-files", "--others", "--exclude-standard")).split("\n").filter(Boolean).slice(0, MAX_UNTRACKED);
+    for (let i = 0; i < untracked.length; i++) {
+      if (onProgress && i % 10 === 0) {
+        onProgress({ phase: "untracked", done: i, total: untracked.length });
+        await new Promise((ok) => setImmediate(ok)); // let the progress line go out
       }
-    }),
-  );
+      const rel = untracked[i];
+      const text = readText(path.join(r.path, rel));
+      const patch = text === null ? "(binary or large file)" : createTwoFilesPatch("/dev/null", rel, "", text, "", "", { context: 3 });
+      files.push({ path: rel, status: "untracked", patch, ...countLines(text === null ? "" : patch) });
+    }
+    return { ...base, files };
+  } catch (err: any) {
+    return { ...base, files: [], error: String(err?.stderr || err?.message || err).trim() || "Not a git repo" };
+  }
+}
+
+/** Everything uncommitted in each repo of the workspace. */
+export async function workspaceChanges(ws: Workspace): Promise<RootChanges[]> {
+  return Promise.all(ws.roots.map((r) => repoChanges(r)));
 }

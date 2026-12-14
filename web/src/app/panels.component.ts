@@ -1,7 +1,9 @@
-import { Component, EventEmitter, Input, OnInit, Output, ViewChild, computed, inject, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewChild, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { AgentService, CommitResult, FilePick, RootChanges, SessionSummary } from './agent.service';
 import { CommitLogComponent } from './commits.component';
+import { LoadingComponent, SkeletonComponent } from './loading.component';
+import type { ScanProgress } from './agent.service';
 import { FormsModule } from '@angular/forms';
 import { DiffViewComponent } from './diff-view.component';
 import { MarkdownPipe, followAnchor } from './markdown.pipe';
@@ -86,7 +88,7 @@ function readView(): 'uncommitted' | 'commits' {
 @Component({
   selector: 'app-changes-panel',
   standalone: true,
-  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule],
+  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule, LoadingComponent, SkeletonComponent],
   template: `
     <app-drawer title="Changes" (closed)="closed.emit()">
       <div actions class="views" role="tablist" aria-label="Changes panel view">
@@ -104,7 +106,7 @@ function readView(): 'uncommitted' | 'commits' {
         <button actions (click)="togglePaths()" [attr.aria-pressed]="fullPaths()"
           [title]="fullPaths() ? 'Show file names only' : 'Show the folder each file is in'">{{ fullPaths() ? 'File names' : 'Full paths' }}</button>
       }
-      @if (view() !== 'commits') { <button actions (click)="load()" [disabled]="loading()">{{ loading() ? 'Loading…' : '↻ Refresh' }}</button> }
+      @if (view() !== 'commits') { <button actions (click)="load()" [disabled]="loading()">↻ Refresh</button> }
       @if (view() === 'commits') {
         <app-commit-log #logView />
       } @else {
@@ -133,13 +135,14 @@ function readView(): 'uncommitted' | 'commits' {
         </div>
       }
       @for (r of roots(); track r.alias) {
-        <section>
+        <section class="rin-arrive">
           <h4>
             @if (r.files.length) {
               <input type="checkbox" [checked]="allPicked(r)" [indeterminate]="somePicked(r)" (change)="pickAll(r, $any($event.target).checked)"
                 [attr.aria-label]="'Commit every file in ' + r.label" [title]="'Tick or untick every file in ' + r.label" />
             }
             <span [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</span>
+            @if (scanning()[r.alias]; as s) { <app-loading [label]="scanLabel(s.progress, true)" [count]="scanCount(s.progress)" [since]="s.since" /> }
             <span class="muted">{{ r.files.length }} file{{ r.files.length === 1 ? '' : 's' }} in <span class="mono">{{ r.path }}</span></span></h4>
           @if (r.error) { <div class="error">{{ r.error }}</div> }
           @for (f of r.files; track f.path) {
@@ -169,6 +172,13 @@ function readView(): 'uncommitted' | 'commits' {
           } @empty {
             @if (!r.error) { <div class="muted">No changes.</div> }
           }
+        </section>
+      }
+      @for (s of pending(); track s.alias) {
+        <section>
+          <h4><span [style.color]="agent.aliasColors()[s.alias]">{{ s.label }}</span>
+            <app-loading [label]="scanLabel(s.progress, false)" [count]="scanCount(s.progress)" [since]="s.since" /></h4>
+          <app-skeleton [rows]="3" />
         </section>
       }
       }
@@ -209,7 +219,7 @@ function readView(): 'uncommitted' | 'commits' {
     .error { color: var(--red); white-space: pre-wrap; }
   `],
 })
-export class ChangesPanelComponent implements OnInit {
+export class ChangesPanelComponent implements OnInit, OnDestroy {
   agent = inject(AgentService);
   theme = inject(ThemeService);
   opener = inject(OpenerService);
@@ -286,13 +296,14 @@ export class ChangesPanelComponent implements OnInit {
   saveMessage() { this.agent.commitMessages.set(this.wsId, this.message); }
   committing = signal(false);
   results = signal<CommitResult[]>([]);
-  canCommit = () => !this.committing() && !this.agent.busy() && !!this.message.trim() && this.pickedCount() > 0;
+  canCommit = () => !this.committing() && !this.loading() && !this.agent.busy() && !!this.message.trim() && this.pickedCount() > 0;
   commitLabel() {
     const n = this.pickedCount(), repos = this.pickedLabels();
     return n ? `Commit ${n} file${n === 1 ? '' : 's'} to ${repos.join(' and ')}` : 'Commit';
   }
   commitHint() {
     if (this.agent.busy()) return 'Wait for Claude to finish in this tab';
+    if (this.loading()) return 'Wait for every folder to finish loading';
     if (!this.pickedCount()) return 'Tick the files to commit';
     if (!this.message.trim()) return 'Write a commit message (or draft one with Claude)';
     return 'One commit in each repo with ticked files, with this message. Only the ticked files go in. (Ctrl+Enter)';
@@ -356,22 +367,51 @@ export class ChangesPanelComponent implements OnInit {
   }
   private loaded = false;
   /** The Uncommitted tab's number: the list's, once loaded; before that, the folder chips' count. */
-  tabCount = computed(() => (this.roots().length ? this.roots().reduce((n, r) => n + r.files.length, 0) : this.agent.roots().reduce((n, r) => n + (r.dirty || 0), 0)));
+  tabCount = computed(() => (this.roots().length && !this.loading() ? this.roots().reduce((n, r) => n + r.files.length, 0) : this.agent.roots().reduce((n, r) => n + (r.dirty || 0), 0)));
+
+  // ---- loading, one repo at a time: each shows as soon as it's ready ----
+  /** Repos being scanned, with how far each has got. */
+  scanning = signal<Record<string, { alias: string; label: string; progress: ScanProgress | null; since: number }>>({});
+  /** Repos still scanning that have nothing on screen yet (first load): shown as placeholders. */
+  pending = computed(() => Object.values(this.scanning()).filter((s) => !this.roots().some((r) => r.alias === s.alias)));
+  scanLabel(p: ScanProgress | null, refreshing: boolean) {
+    if (p?.phase === 'untracked') return 'Reading new files';
+    return refreshing ? 'Checking again' : 'Comparing with the last commit';
+  }
+  scanCount(p: ScanProgress | null) { return p?.phase === 'untracked' ? `${p.done} / ${p.total}` : ''; }
+  private abort?: AbortController;
 
   load() {
+    const order = this.agent.roots().map((r) => ({ alias: r.alias, label: r.label, path: r.path }));
+    if (!order.length) return;
+    this.abort?.abort();
+    const ac = (this.abort = new AbortController());
+    const since = Date.now();
+    const first = !this.loaded;
     this.loading.set(true);
-    this.agent.changes().subscribe({
-      next: (r) => {
-        this.roots.set(r);
-        this.loaded = true;
-        // open everything when there are only a few files
-        const total = r.reduce((n, x) => n + x.files.length, 0);
-        if (total <= 5) this.open.set(new Set(r.flatMap((x) => x.files.map((f) => x.alias + f.path))));
-        this.loading.set(false);
-      },
-      error: () => this.loading.set(false),
-    });
+    this.scanning.set(Object.fromEntries(order.map((r) => [r.alias, { alias: r.alias, label: r.label, progress: null, since }])));
+    const done = (alias: string, result: RootChanges) => {
+      if (ac.signal.aborted) return;
+      // Put it in place, in the workspace's folder order.
+      this.roots.update((list) => order.map((o) => (o.alias === alias ? result : list.find((x) => x.alias === o.alias))).filter((x): x is RootChanges => !!x));
+      this.scanning.update((s) => { const n = { ...s }; delete n[alias]; return n; });
+      if (Object.keys(this.scanning()).length) return;
+      this.loading.set(false);
+      this.loaded = true;
+      // first time: open everything when there are only a few files
+      const total = this.roots().reduce((n, x) => n + x.files.length, 0);
+      if (first && total <= 5) this.open.set(new Set(this.roots().flatMap((x) => x.files.map((f) => x.alias + f.path))));
+    };
+    for (const r of order) {
+      this.agent.repoChanges(r.alias, (p) => {
+        if (!ac.signal.aborted) this.scanning.update((s) => (s[r.alias] ? { ...s, [r.alias]: { ...s[r.alias], progress: p } } : s));
+      }, ac.signal).then(
+        (res) => done(r.alias, res),
+        (err) => { if (!ac.signal.aborted) done(r.alias, { alias: r.alias, label: r.label, path: r.path, files: [], error: err?.message ?? String(err) }); },
+      );
+    }
   }
+  ngOnDestroy() { this.abort?.abort(); }
 
   toggle(key: string) {
     const s = new Set(this.open());
@@ -384,10 +424,10 @@ export class ChangesPanelComponent implements OnInit {
 @Component({
   selector: 'app-history-panel',
   standalone: true,
-  imports: [DrawerComponent, DatePipe],
+  imports: [DrawerComponent, DatePipe, LoadingComponent, SkeletonComponent],
   template: `
     <app-drawer title="History" (closed)="closed.emit()">
-      @if (loading()) { <div class="muted">Loading…</div> }
+      @if (loading()) { <app-loading label="Finding your conversations" /><app-skeleton [rows]="5" /> }
       @for (s of sessions(); track s.sessionId) {
         <button class="item" [class.current]="s.sessionId === agent.sessionId()" (click)="pick.emit(s.sessionId)">
           <span class="title">{{ s.title }}</span>

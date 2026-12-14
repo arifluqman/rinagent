@@ -32,6 +32,8 @@ export interface CommitDetail { sha: string; body: string; parents: number; file
 export interface CommitResult { alias: string; label: string; ok: boolean; sha?: string; files: number; error?: string }
 /** Files to commit, per folder alias. */
 export type FilePick = Record<string, string[]>;
+/** Progress while one repo is scanned. */
+export type ScanProgress = { phase: 'diff' } | { phase: 'untracked'; done: number; total: number };
 export interface RootChanges { alias: string; label: string; path: string; error?: string; files: ChangedFile[]; }
 export interface Question { question: string; header: string; options: { label: string; description: string; preview?: string }[]; multiSelect: boolean; }
 /** An "always allow" choice on an approval card. */
@@ -243,6 +245,31 @@ export class AgentService {
   refreshFiles(): Observable<FileStatus> { return this.active()?.refreshFiles() ?? EMPTY; }
   searchFiles(q: string): Observable<FileHit[]> { return this.active()?.searchFiles(q) ?? of([]); }
   changes(): Observable<RootChanges[]> { return this.active()?.changes() ?? of([]); }
+
+  /**
+   * One repo's uncommitted changes, with progress as it goes (see server: GET /changes/:alias).
+   * `signal` cancels it (closing the panel, or loading again).
+   */
+  async repoChanges(alias: string, onProgress: (p: ScanProgress) => void, signal?: AbortSignal): Promise<RootChanges> {
+    const res = await fetch(this.wsUrl(`/changes/${encodeURIComponent(alias)}`), { signal, cache: 'no-store' });
+    if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? `Could not read the changes (${res.status}).`);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buf += value;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.result) return msg.result as RootChanges;
+        this.zone.run(() => onProgress(msg as ScanProgress));
+      }
+      if (done) throw new Error('The server stopped before sending the changes.');
+    }
+  }
 
   // ---- Changes panel: commits ----
   private wsUrl(rest: string) { return `/api/workspaces/${encodeURIComponent(this.currentWorkspaceId() ?? "")}${rest}`; }
