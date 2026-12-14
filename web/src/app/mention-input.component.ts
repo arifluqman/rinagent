@@ -67,7 +67,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
         placeholder="Describe the task. Use @ to mention a file, paste a screenshot with Ctrl+V…"
         (input)="onInput()" (keydown)="onKey($event)" (blur)="close()" (click)="onInput()" (paste)="onPaste($event)"></textarea>
       <button type="button" class="pic" (click)="picker.click()" [disabled]="disabled || images().length >= maxImages"
-        title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture"><app-icon name="file-image" /></button>
+        title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture"><app-icon name="image-plus" /><span class="pic-label">Image</span>@if (images().length) { <span class="pic-n">{{ images().length }}</span> }</button>
       <input #picker type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden (change)="onPick(picker)" />
     </div>
   `,
@@ -80,8 +80,15 @@ export interface PromptInput { text: string; images: PromptImage[] }
     .shot .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%;
       font-size: 10px; line-height: 16px; background: var(--panel-2); }
     .note { font-size: 12px; color: var(--yellow); }
-    .pic { padding: 2px 6px; margin-top: 3px; background: transparent; border-color: transparent; font-size: 15px; opacity: .75; }
-    .pic:hover:not(:disabled) { opacity: 1; border-color: var(--border); }
+    .pic { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 1px; padding: 3px 10px 3px 8px;
+      border-radius: 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+      background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 12.5px; white-space: nowrap;
+      --icon-size: 18px; transition: background .15s, border-color .15s; }
+    .pic:hover:not(:disabled), .pic:focus-visible { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); }
+    .pic:disabled { opacity: .45; }
+    .pic-label { color: var(--text); }
+    .pic-n { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--bg); }
+    @media (max-width: 720px) { .pic-label { display: none; } }
     .caret { color: var(--accent); padding-top: 6px; }
     textarea {
       flex: 1; resize: none; min-height: 34px; max-height: 240px; font: inherit; color: var(--text);

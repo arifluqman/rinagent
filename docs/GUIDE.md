@@ -150,7 +150,7 @@ Once Claude has finished a batch of steps, they **fold into one line**, such as
 ### Show Claude a screenshot
 
 To show Claude a bug on screen, **paste a screenshot with Ctrl + V** into the message box (for example after
-**Win + Shift + S**). You can also **drop picture files** onto the box, or click the **🖼** button to pick them. They appear as
+**Win + Shift + S**). You can also **drop picture files** onto the box, or click the **Image** button beside the box to pick them (its number shows how many are attached). They appear as
 thumbnails above the box: click **✕** to remove one. Then type your message as usual, or send the picture on its own.
 
 - PNG, JPEG, GIF and WebP work, up to 8 per message.
