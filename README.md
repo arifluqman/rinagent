@@ -48,6 +48,12 @@ descriptions and lines are original, and member names are used only to say which
 
 - **Several repos in one session.** Claude starts in the workspace's primary folder; the others are added as extra working directories.
 - **Folder picker.** Create and edit workspaces in the app; saved to `workspaces.json`.
+- **Code map (optional).** Per workspace, a map made with [graphify](https://github.com/Graphify-Labs/graphify)
+  (installed on request, not bundled): `graphify extract --code-only --no-cluster` per repo into `maps/<workspace>/`
+  next to the config, merged, plus RinAgent's own frontend→backend links (Angular `HttpClient`/Kendo URLs matched to
+  ASP.NET attribute routes, added as `calls` edges; `server/src/apilinks.ts`). Claude gets a short note and a once-per-reply
+  nudge (PreToolUse hook) before searches; read-only lookups on that map are approved automatically. Updates only on
+  click. See `server/src/codemap.ts`.
 - **Commit and commit history.** The Changes panel commits ticked files in each repo with one message
   (`git commit --only` with the paths, so other staged work stays out; new files are added first and un-added if a hook
   rejects the commit). *Draft with Claude* is a one-off `query()` on `haiku` with no tools, no settings and
@@ -218,6 +224,8 @@ server/src/
   agent.ts                      one Claude session: query(), streaming, permissions, resume/history, session list
   diffs.ts                      edit-diff hooks (before/after snapshots) and the Changes view (git diff)
   commits.ts                    commit history, one commit's diff, committing chosen files, Draft with Claude, ✻ marks
+  codemap.ts                    code map: finding/installing graphify, building and merging maps, what Claude is told
+  apilinks.ts                   links Angular HTTP calls to the C# endpoints that serve them
   tasks.ts                      task worktrees: create (with rollback) / remove
   git.ts                        branch + dirty status, .git/HEAD watcher
   snapshots.ts                  per-turn git-tree snapshots for Undo / Redo
@@ -246,6 +254,7 @@ web/src/app/
   theme-picker.component.ts     theme menu in the header
   tab-status.ts                 window title, favicon, taskbar status and per-tab notifications
   panels.component.ts           Changes (with the commit box) / History / Help drawers
+  codemap.component.ts          Code map panel; codemap.service.ts keeps maps and builds in progress
   workspace-editor.component.ts create/edit workspace, finish task
   folder-picker.component.ts    folder browser dialog
   task-dialog.component.ts      new task dialog

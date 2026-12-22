@@ -12,6 +12,8 @@ desktop/release/
 workspaces.json
 # Which commits Claude made (for the ✻ in the Commits list)
 claude-commits.json
+# Code maps (graphify), one folder per workspace
+maps/
 
 # Secrets, just in case
 .env

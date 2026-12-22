@@ -9,7 +9,7 @@ import { EMPTY, Observable, of } from 'rxjs';
 
 export interface WorkspaceRoot { alias: string; label: string; path: string; color?: ColorName; }
 export interface TaskInfo { name: string; branch: string; parentId: string; }
-export interface Workspace { id: string; name: string; roots: WorkspaceRoot[]; primary: string; color?: ColorName; theme?: ThemeId; task?: TaskInfo; permissionMode?: PermissionMode; }
+export interface Workspace { id: string; name: string; roots: WorkspaceRoot[]; primary: string; color?: ColorName; theme?: ThemeId; codeMap?: boolean; task?: TaskInfo; permissionMode?: PermissionMode; }
 export interface RootStatus extends WorkspaceRoot { primary: boolean; branch: string | null; detached: boolean; dirty: number; }
 export interface FileHit { alias: string; rel: string; mention: string; }
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
@@ -17,7 +17,7 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
 export const MODE_NAMES: Record<string, string> = {
   default: 'Ask first', acceptEdits: 'Accept edits', plan: 'Plan only', auto: 'Auto', dontAsk: "Don't ask", bypassPermissions: 'Bypass permissions',
 };
-export interface WorkspaceConfig { id?: string; name: string; roots: WorkspaceRoot[]; primary: string; permissionMode: PermissionMode; color?: ColorName; theme?: ThemeId; task?: TaskInfo; }
+export interface WorkspaceConfig { id?: string; name: string; roots: WorkspaceRoot[]; primary: string; permissionMode: PermissionMode; color?: ColorName; theme?: ThemeId; codeMap?: boolean; task?: TaskInfo; }
 export interface FolderEntry { name: string; path: string; isGitRepo: boolean; }
 export interface FolderListing { path: string | null; parent: string | null; isGitRepo: boolean; folders: FolderEntry[]; }
 export interface FileDiff { path: string; patch: string; added: number; removed: number; created: boolean; }

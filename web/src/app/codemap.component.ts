@@ -1,0 +1,188 @@
+import { Component, EventEmitter, Input, OnInit, Output, computed, inject, signal } from '@angular/core';
+import { AgentService } from './agent.service';
+import { CodeMapService } from './codemap.service';
+import { when } from './commits.component';
+import { IconComponent } from './icon.component';
+import { LoadingComponent } from './loading.component';
+import { DrawerComponent } from './panels.component';
+
+/** The Code map panel: setting up graphify, building and updating the active workspace's map, turning it off. */
+@Component({
+  selector: 'app-codemap-panel',
+  standalone: true,
+  imports: [DrawerComponent, IconComponent, LoadingComponent],
+  template: `
+    <app-drawer title="Code map" (closed)="closed.emit()">
+      <p class="intro">
+        A map of this workspace's classes and methods, and what calls what, across all its folders. Claude looks things up
+        in it ("who calls this?", "where is that defined?") instead of searching file after file. It's made by
+        <a href="https://github.com/Graphify-Labs/graphify" target="_blank" rel="noopener">graphify</a>, offline, and kept
+        in RinAgent's own folder: nothing is added to your repos.
+      </p>
+
+      @if (!enabled) {
+        <section>
+          <h4>Off for {{ name }}</h4>
+          <p class="muted">Turn it on, then build the map. You can turn it off again at any time.</p>
+          <button class="primary" (click)="setEnabled(true)" [disabled]="saving()"><app-icon name="map" /> Use a code map here</button>
+        </section>
+      } @else {
+        <!-- 1. graphify itself -->
+        @if (!svc.tool()) {
+          <app-loading label="Looking for graphify" />
+        } @else if (!svc.tool()!.installed) {
+          <section>
+            <h4>First, install graphify</h4>
+            <p class="muted">It's a free, open-source program (Apache 2.0). RinAgent installs it for your user only, with the command shown, and only when you click.</p>
+            @if (svc.tool()!.installers.length) {
+              @for (i of svc.tool()!.installers; track i.id; let first = $first) {
+                <div class="inst">
+                  <button [class.primary]="first" (click)="svc.installTool(i.id)" [disabled]="!!svc.install() && !svc.install()!.error">Install with {{ i.label }}</button>
+                  <code>{{ i.command.join(' ') }}</code>
+                </div>
+              }
+            } @else {
+              <p class="warn"><app-icon name="triangle-alert" /> {{ svc.tool()!.note }}</p>
+              <button (click)="svc.loadTool(true)"><app-icon name="refresh-cw" /> Look again</button>
+            }
+            @if (svc.install(); as ins) {
+              @if (!ins.done && !ins.error) { <app-loading label="Installing graphify" [since]="ins.since" /> }
+              @if (ins.error) { <p class="err">{{ ins.error }}</p> }
+              @if (ins.lines.length) { <pre class="log">{{ ins.lines.slice(-12).join('\\n') }}</pre> }
+            }
+          </section>
+        } @else {
+          <!-- 2. the map -->
+          <section>
+            @if (build(); as b) {
+              @if (b.error) {
+                <h4 class="err-h"><app-icon name="triangle-alert" /> The map couldn't be built</h4>
+                <p class="err">{{ b.error }}</p>
+                @if (b.log.length) { <pre class="log">{{ b.log.slice(-8).join('\\n') }}</pre> }
+                <button (click)="svc.clearBuildError(wsId)">OK</button>
+              } @else {
+                <app-loading [label]="b.text" [count]="b.files ? b.files.toLocaleString() + ' files to read' : ''" [since]="b.since" />
+                @if (b.log.length) { <pre class="log">{{ b.log.slice(-4).join('\\n') }}</pre> }
+                <p class="muted">You can close this panel: the map keeps building, and the chip under the tabs shows when it's done.</p>
+              }
+            } @else if (status()?.exists && status()!.meta; as m) {
+              <h4>Last updated {{ ago(m.builtAt) }} <span class="muted">· {{ fullDate(m.builtAt) }}</span></h4>
+              <table class="repos">
+                @for (r of m.repos; track r.alias) {
+                  <tr>
+                    <td><b [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</b></td>
+                    @if (r.error) { <td colspan="3" class="err">{{ r.error }}</td> }
+                    @else {
+                      <td class="mono">{{ r.commit ? r.commit.slice(0, 8) : '' }}</td>
+                      <td>{{ (r.files ?? 0).toLocaleString() }} code files</td>
+                      <td class="muted">{{ (r.nodes ?? 0).toLocaleString() }} items</td>
+                    }
+                  </tr>
+                }
+              </table>
+              @if (m.apiCalls || m.apiEndpoints) {
+                <p class="muted">{{ m.apiLinks }} frontend call{{ m.apiLinks === 1 ? '' : 's' }} linked to backend endpoints
+                  ({{ m.apiCalls }} HTTP calls and {{ m.apiEndpoints }} endpoints found).</p>
+              }
+              @if (status()!.changedSince?.length) {
+                <p class="warn"><app-icon name="triangle-alert" /> {{ status()!.changedSince!.join(' and ') }}
+                  {{ status()!.changedSince!.length === 1 ? 'has' : 'have' }} new commits since then. Update the map so Claude sees them.</p>
+              }
+              <div class="acts">
+                <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="refresh-cw" /> Update now</button>
+                <button (click)="svc.build(wsId, true)" title="Read every file again instead of only the changed ones">Rebuild from scratch</button>
+                <a class="btn" [href]="pageUrl" target="_blank" rel="noopener" title="graphify's interactive picture of the map, in a new tab"><app-icon name="external-link" /> Open the map</a>
+              </div>
+              <p class="muted small">Only updates when you click. Claude reads it from your next message, and is told it may be out of date for files changed since.</p>
+            } @else {
+              <h4>No map yet</h4>
+              <p class="muted">Building reads every code file in {{ folderNames() }} once. It takes a few seconds for small repos and a few minutes for very large ones.</p>
+              <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="map" /> Build the map</button>
+            }
+          </section>
+          <p class="muted small">graphify {{ svc.tool()!.version }}</p>
+        }
+
+        <section class="off">
+          <button (click)="setEnabled(false)" [disabled]="saving() || !!build()">Turn off for {{ name }}</button>
+          @if (status()?.exists) { <button (click)="remove()" [disabled]="!!build()">Delete the map files</button> }
+          @if (error()) { <span class="err">{{ error() }}</span> }
+        </section>
+      }
+    </app-drawer>
+  `,
+  styles: [`
+    .intro { margin: 0 0 14px; line-height: 1.55; color: var(--text); font-size: 13.5px; }
+    .intro a { color: var(--accent); }
+    section { margin-bottom: 16px; }
+    h4 { margin: 0 0 8px; font-size: 14px; color: var(--heading); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    .small { font-size: 12px; }
+    .warn { color: var(--yellow); font-size: 13px; display: flex; gap: 6px; align-items: baseline; }
+    .err, .err-h { color: var(--red); font-size: 13px; }
+    .inst { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
+    .inst code { font-size: 12px; color: var(--muted); }
+    .primary { border-color: var(--accent); color: var(--heading); }
+    button, .btn { display: inline-flex; align-items: center; gap: 6px; }
+    .btn { padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13px; }
+    .btn:hover { border-color: var(--accent); }
+    .acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; }
+    .log { max-height: 160px; overflow: auto; font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; color: var(--muted); white-space: pre-wrap; }
+    table.repos { border-collapse: collapse; font-size: 13px; margin: 4px 0 8px; }
+    .repos td { padding: 3px 14px 3px 0; }
+    .off { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
+  `],
+})
+export class CodeMapPanelComponent implements OnInit {
+  agent = inject(AgentService);
+  svc = inject(CodeMapService);
+  /** The workspace: its id, name and whether the map is on. */
+  @Input({ required: true }) wsId = '';
+  @Input() name = '';
+  @Input() enabled = false;
+  @Output() closed = new EventEmitter<void>();
+  /** The map was turned on or off (the page reloads its workspace list). */
+  @Output() changed = new EventEmitter<boolean>();
+
+  saving = signal(false);
+  error = signal('');
+  status = computed(() => this.svc.status()[this.wsId]);
+  build = computed(() => this.svc.builds()[this.wsId]);
+  folderNames = computed(() => this.agent.roots().map((r) => r.label).join(' and ') || 'this workspace');
+  get pageUrl() { return `/api/workspaces/${encodeURIComponent(this.wsId)}/codemap/page`; }
+
+  ngOnInit() {
+    this.svc.loadTool();
+    this.svc.loadStatus(this.wsId);
+  }
+
+  ago(iso: string) { return when(Date.parse(iso) / 1000); }
+  fullDate(iso: string) { return new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); }
+
+  setEnabled(on: boolean) {
+    this.saving.set(true);
+    this.error.set('');
+    this.agent.getWorkspace(this.wsId).subscribe({
+      next: (ws) => {
+        const { codeMap: _old, ...rest } = ws as typeof ws & { codeMap?: boolean };
+        this.agent.saveWorkspace(on ? { ...rest, codeMap: true } : rest).subscribe({
+          next: () => {
+            this.saving.set(false);
+            this.enabled = on;
+            this.svc.tellTab(this.wsId, on);
+            this.svc.loadStatus(this.wsId);
+            if (on) this.svc.loadTool();
+            this.changed.emit(on);
+          },
+          error: (e) => { this.saving.set(false); this.error.set(e?.error?.error ?? 'Could not save.'); },
+        });
+      },
+      error: () => { this.saving.set(false); this.error.set('Could not read the workspace.'); },
+    });
+  }
+
+  remove() {
+    if (!confirm('Delete this workspace\u2019s map files? You can build the map again later.')) return;
+    this.svc.deleteMap(this.wsId).catch((e: Error) => this.error.set(e.message));
+  }
+}

@@ -5,6 +5,7 @@ import {
   listSessions,
   query,
   renameSession,
+  type HookCallbackMatcher,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
@@ -17,6 +18,7 @@ import { editDiffHooks, type FileDiffEvent } from "./diffs.js";
 import { findRecentPlan, planDirectories } from "./plans.js";
 import { changedBetween, restore, snapshot, type ChangedFile } from "./snapshots.js";
 import { headOf, markClaudeCommits } from "./commits.js";
+import { graphifyInfo, isFileSearch, isMapLookup, mapForClaude, type MapForClaude } from "./codemap.js";
 import { isPersona, isVoiceLevel, personaPrompt, type PersonaId, type VoiceLevel } from "./persona.js";
 
 /** Events sent from server → browser. Kept small and UI-friendly instead of forwarding raw SDK messages. */
@@ -253,6 +255,18 @@ export class AgentSession {
     else this.closeSession();
   }
 
+  /**
+   * The code map was built, updated or turned on/off: if what Claude would be told changed, reopen the
+   * conversation (same session, resumed) so the next message carries the new note, like a voice change does.
+   */
+  refreshMap(codeMap?: unknown) {
+    if (typeof codeMap === "boolean") this.ws = { ...this.ws, codeMap };
+    if (!this.q) return; // not open yet: it reads the map when it opens
+    if ((mapForClaude(this.ws)?.note ?? "") === (this.map?.note ?? "")) return;
+    if (this.turn) this.personaChanged = true;
+    else this.closeSession();
+  }
+
   /** Sets the auto-compact point (0 = off, Claude Code's own near-full auto-compact still applies). */
   setAutoCompact(tokens: number) {
     this.autoCompactAt = Number.isFinite(tokens) && tokens > 0 ? Math.max(20_000, Math.round(tokens)) : 0;
@@ -350,7 +364,14 @@ export class AgentSession {
   }
 
   /** Sends a message to Claude; resolves when Claude has finished with it. */
+  /** The code map Claude was told about when this session opened (null: none). */
+  private map: MapForClaude | null = null;
+  /** Whether Claude has had the "try the map first" nudge in the current reply. */
+  private mapNudged = false;
+
   async prompt(text: string, images: PromptImage[] = []) {
+    this.mapNudged = false;
+    if (this.ws.codeMap && !this.q) await graphifyInfo().catch(() => undefined); // finds graphify's path for the note
     if (this.turn) {
       this.send({ type: "error", message: "Claude is still working. Stop it first or wait." });
       return;
@@ -429,6 +450,7 @@ export class AgentSession {
         `Worktrees start without installed dependencies (node_modules, bin/obj); install or restore them before building or testing.`
       : "";
 
+    this.map = mapForClaude(this.ws);
     const inbox = new Inbox();
     const abort = new AbortController();
     this.costBase = this.sessionId ? this.costTotals.get(this.sessionId) : 0;
@@ -448,12 +470,13 @@ export class AgentSession {
             `This task spans several repositories:\n${rootList}\nWhen a change touches an API contract, update both sides.${taskNote}` +
             // The approval card shows the `plan` argument; without it the card would have nothing to show.
             `\nWhen you call ExitPlanMode, always pass the whole plan, in Markdown, as the \`plan\` argument (even if you also wrote it to a plan file), so the user can read it on the approval card.` +
+            (this.map?.note ?? "") +
             personaPrompt(this.persona, this.voiceLevel),
         },
         includePartialMessages: true, // stream text as it's written
         ...(this.claudeExecutable ? { pathToClaudeCodeExecutable: this.claudeExecutable } : {}),
         canUseTool: (toolName, input, opts) => this.askPermission(toolName, input, opts?.suggestions),
-        hooks: editDiffHooks(this.ws, this.send), // before/after snapshots → real diffs in the UI
+        hooks: this.withMapNudge(editDiffHooks(this.ws, this.send)), // before/after snapshots → real diffs in the UI
       },
     });
     this.q = q;
@@ -600,7 +623,25 @@ export class AgentSession {
     });
   }
 
+  /** With a code map: once per reply, when Claude goes to search files, a reminder that the map may answer it. */
+  private withMapNudge(hooks: ReturnType<typeof editDiffHooks>): ReturnType<typeof editDiffHooks> {
+    if (!this.map) return hooks;
+    const nudge: HookCallbackMatcher = {
+      matcher: "Grep|Glob|Bash|PowerShell",
+      hooks: [async (input) => {
+        if (input.hook_event_name !== "PreToolUse" || this.mapNudged || !this.map) return {};
+        if (!isFileSearch(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>)) return {};
+        this.mapNudged = true;
+        return { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext:
+          `A code map exists: ${this.map.exe} query "<question>" --graph "${this.map.graph}" (or def / callers / callees NAME) may answer this faster than searching files.` } };
+      }],
+    };
+    return { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), nudge] };
+  }
+
   private askPermission(toolName: string, input: Record<string, unknown>, suggestions?: PermissionUpdate[]): Promise<PermissionResult> {
+    // Read-only lookups in this workspace's code map don't need asking.
+    if (this.map && toolName === "Bash" && isMapLookup(String(input.command ?? ""), this.map)) return Promise.resolve({ behavior: "allow", updatedInput: input });
     const id = randomUUID();
     if (toolName === "AskUserQuestion" && Array.isArray(input.questions)) {
       this.send({ type: "question", id, questions: input.questions as Question[] });

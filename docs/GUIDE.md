@@ -16,6 +16,7 @@ You type what you want, Claude reads and edits the code, and you approve each ch
    - [See recent commits](#see-recent-commits)
 8. [Work on a task in its own branch](#8-work-on-a-task-in-its-own-branch)
    - [Several workspaces at once (tabs)](#several-workspaces-at-once-tabs)
+   - [Code map (optional)](#code-map-optional)
 9. [Continue an earlier conversation](#9-continue-an-earlier-conversation)
 10. [Reading the screen](#10-reading-the-screen)
 11. [Change the theme and appearance](#11-change-the-theme-and-appearance)
@@ -403,6 +404,40 @@ four tabs, the **＋** menu reminds you. Close tabs you're not using if your com
 **Themes per workspace.** Give a workspace its own theme in its settings (**✎**), or in the theme menu choose **Theme for:
 Only this workspace**. Switching tabs then crossfades between them, and the tab shows the member's emoji. Workspaces without
 their own theme follow the theme menu. Claude's voice on/off and its strength apply to every tab.
+
+### Code map (optional)
+
+A **code map** lists a workspace's classes and methods, and what calls what, across all its folders. With one, Claude
+looks things up ("who calls this?", "where is that defined?", "how does this screen reach the database?") instead of
+searching file after file, which is faster and usually cheaper on big repos. It's made by
+[graphify](https://github.com/Graphify-Labs/graphify), a free, open-source program that RinAgent installs only if you ask.
+
+**Turn it on:** in the workspace's settings (**✎** on its tab), tick **Code map**, and save. A **Map** chip appears under
+the tabs, next to the folder chips. Click it:
+
+1. **Install graphify**, the first time. RinAgent finds what this computer can install it with (`uv`, `pipx`, or Python
+   3.11.5 or newer with `pip`) and shows the exact command; nothing is installed until you click. With no Python at all,
+   it tells you to install Python from python.org first.
+2. **Build the map.** graphify reads every code file in the workspace's folders. It runs **offline** (code only, no API
+   key, nothing sent anywhere) and keeps the map in RinAgent's own folder (`maps\` next to `workspaces.json`), so
+   **nothing is added to your repos** and the Changes panel doesn't see it. As a guide, 5,000 files took about 15 seconds.
+
+**Frontend and backend, linked.** After mapping, RinAgent links your Angular HTTP calls (`HttpClient` and Kendo
+`DataSource` URLs) to the C# controller actions that serve them (`[Route]`, `[RoutePrefix]`, `[HttpGet("…")]`…). So
+"who calls this endpoint?" finds the Angular service, and Claude can follow a click all the way from a component to the
+database. The panel shows how many calls it linked. Routes set up only in `WebApiConfig` (no attributes) aren't linked.
+
+**Keeping it up to date.** The map only changes when you click **Update now** (only changed files are read again) or
+**Rebuild from scratch**. The chip shows when it was last updated, e.g. **Map · 2h ago**, and turns yellow when a
+folder has new commits since then. Claude is told when the map was made, and to check a file before changing it.
+
+**What Claude does with it.** In a workspace with a map, Claude is told about it when a conversation starts, and gets a
+one-line reminder (once per reply) when it goes to search files. Its lookups (`graphify query`, `def`, `callers`,
+`callees`, `chain`…) run **without an approval card**, because they only read the map; anything else still asks.
+You'll see them as ordinary terminal steps.
+
+**Open the map** in the panel shows graphify's interactive picture of it in a new browser tab. **Turn off** stops Claude
+using it (the files stay); **Delete the map files** removes them.
 
 ---
 

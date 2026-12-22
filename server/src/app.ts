@@ -10,6 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import { buildMap, deleteMap, graphifyInfo, installGraphify, mapPage, mapStatus, setMapsRoot } from "./codemap.js";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
 import { repoChanges, workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
@@ -53,6 +54,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const getWs = (id: string) => config.workspaces.find((w) => w.id === id);
   const STARTED = new Date().toISOString();
   setMarksFile(path.join(path.dirname(configPath), "claude-commits.json"));
+  setMapsRoot(path.join(path.dirname(configPath), "maps"));
 
   async function rootStatus(ws: Workspace) {
     return Promise.all(
@@ -70,7 +72,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   });
 
   app.get("/api/workspaces", (_req, res) => {
-    res.json(config.workspaces.map((w) => ({ id: w.id, name: w.name, roots: w.roots, primary: w.primary, color: w.color, theme: w.theme, task: w.task, permissionMode: w.permissionMode ?? "default" })));
+    res.json(config.workspaces.map((w) => ({ id: w.id, name: w.name, roots: w.roots, primary: w.primary, color: w.color, theme: w.theme, codeMap: w.codeMap, task: w.task, permissionMode: w.permissionMode ?? "default" })));
   });
 
   app.get("/api/workspaces/:id", (req, res) => {
@@ -173,6 +175,45 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     if (!r) return void res.status(404).json({ error: "unknown workspace or folder" });
     const skip = Math.max(0, Number(req.query.skip) || 0);
     res.json(await repoLog(r, skip).catch((e) => ({ repo: { alias: r.alias, label: r.label, branch: null, upstream: null, error: String(e?.message ?? e) }, commits: [], skip, more: false, unpushedCount: 0 })));
+  });
+
+  // ---- Code map (graphify, optional) ----
+  const ndjson = (res: express.Response) => {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    return (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
+  };
+  // Is graphify installed (?fresh=1 to look again), and how it could be installed.
+  app.get("/api/codemap/tool", async (req, res) => res.json(await graphifyInfo(req.query.fresh === "1")));
+  // Install it: { via: "uv" | "pipx" | "pip" }. Streams {line} as it goes, then {result} or {error}.
+  app.post("/api/codemap/install", async (req, res) => {
+    const line = ndjson(res);
+    try { line({ result: await installGraphify(req.body?.via, (l) => line({ line: l })) }); }
+    catch (err) { line({ error: err instanceof Error ? err.message : String(err) }); }
+    res.end();
+  });
+  app.get("/api/workspaces/:id/codemap", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    res.json(await mapStatus(ws));
+  });
+  // Build or update the map ({ full: true } rebuilds from scratch). Streams progress, then {result} or {error}.
+  app.post("/api/workspaces/:id/codemap/build", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    const line = ndjson(res);
+    try { line({ result: await buildMap(ws, req.body?.full === true, (p) => line(p)) }); }
+    catch (err) { line({ error: err instanceof Error ? err.message : String(err) }); }
+    res.end();
+  });
+  // graphify's interactive picture of the map.
+  app.get("/api/workspaces/:id/codemap/page", async (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).send("Unknown workspace");
+    try { res.sendFile(await mapPage(ws)); } catch (err) { res.status(404).type("text/plain").send(err instanceof Error ? err.message : String(err)); }
+  });
+  app.delete("/api/workspaces/:id/codemap", (req, res) => {
+    try { deleteMap(req.params.id); res.json({ ok: true }); } catch (err) { res.status(409).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   // One commit: its message and diff.
@@ -301,6 +342,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     | { type: "compact" }
     | { type: "autocompact"; tokens: number }
     | { type: "persona"; persona?: string; voiceLevel?: string }
+    | { type: "map"; codeMap?: boolean }
     | ({ type: "answer"; id: string } & QuestionReply);
 
   const server = http.createServer(app);
@@ -380,6 +422,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           break;
         case "persona":
           session?.setPersona(msg.persona, msg.voiceLevel);
+          break;
+        case "map": // the code map changed (built, updated, turned on or off)
+          session?.refreshMap(msg.codeMap);
           break;
         case "autocompact":
           session?.setAutoCompact(Number(msg.tokens));

@@ -52,3 +52,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## graphify (not included)
+
+The optional code map uses [graphify](https://github.com/Graphify-Labs/graphify) (Apache License 2.0). It isn't
+shipped with RinAgent: RinAgent installs it on your computer only when you ask, with `uv`, `pipx` or `pip`, from PyPI
+(package `graphifyy`), under its own licence.

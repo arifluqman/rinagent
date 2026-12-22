@@ -32,6 +32,8 @@ export interface Workspace {
   color?: ColorName;
   /** Theme this workspace always uses (and Claude's voice in it, when voices are on); unset = the theme menu's choice. */
   theme?: ThemeId;
+  /** Code map (graphify) turned on for this workspace: Claude is told about the map and nudged to use it. */
+  codeMap?: boolean;
   /** Set for task workspaces made by "New task": each repo is a git worktree on its own branch. */
   task?: { name: string; branch: string; parentId: string };
 }
@@ -100,7 +102,8 @@ export function validateWorkspace(input: any): Workspace {
       : undefined;
   const color = asColor(input?.color);
   const theme = asTheme(input?.theme);
-  return { id, name, roots, primary, permissionMode, ...(color ? { color } : {}), ...(theme ? { theme } : {}), ...(task ? { task } : {}) };
+  const codeMap = input?.codeMap === true;
+  return { id, name, roots, primary, permissionMode, ...(color ? { color } : {}), ...(theme ? { theme } : {}), ...(codeMap ? { codeMap } : {}), ...(task ? { task } : {}) };
 }
 
 export function primaryRoot(ws: Workspace): WorkspaceRoot {

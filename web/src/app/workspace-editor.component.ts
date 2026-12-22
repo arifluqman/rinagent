@@ -40,6 +40,12 @@ import { desktop } from './desktop';
           <span class="hint">This {{ model.task ? 'task' : 'workspace' }} always looks like this, and Claude talks like this member here when Claude's voice is on.</span>
         </label>
 
+        <label class="row check">Code map
+          <span class="cm"><input type="checkbox" [(ngModel)]="model.codeMap" aria-label="Use a code map" />
+            Let Claude look things up in a map of this {{ model.task ? 'task' : 'workspace' }}'s code (optional, made with graphify)</span>
+          <span class="hint">After saving, click <b>Map</b> under the tabs to install graphify (if needed) and build the map. It's built offline and kept outside your repos.</span>
+        </label>
+
         <div class="roots">
           <div class="head"><span>Starts in</span><span>Label</span><span>Alias (&#64;)</span><span>Chip colour</span><span>Folder</span><span></span></div>
           @for (r of model.roots; track $index; let i = $index) {
@@ -111,7 +117,9 @@ import { desktop } from './desktop';
     .sw { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; outline: 1px solid var(--border); }
     .sw.on { border-color: var(--bg); outline: 2px solid var(--heading); }
     .sw.none { background: var(--panel-2); color: var(--muted); font-size: 12px; line-height: 1; }
-    .hint { color: var(--muted); font-size: 12px; flex: 1; }
+    .cm { display: inline-flex; align-items: center; gap: 8px; }
+  .cm input { accent-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; flex: 1; }
     .head { color: var(--muted); font-size: 12px; }
     .root input[type=radio] { justify-self: center; accent-color: var(--accent); }
     .path { display: flex; gap: 6px; }

@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe, NgTemplateOutlet } from '@angular/common';
 import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
@@ -11,6 +11,9 @@ import { MarkdownPipe } from './markdown.pipe';
 import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from './panels.component';
 import { MentionInputComponent } from './mention-input.component';
 import { IconComponent, toolIcon } from './icon.component';
+import { CodeMapPanelComponent } from './codemap.component';
+import { CodeMapService } from './codemap.service';
+import { when } from './commits.component';
 import type { IconName } from './icons';
 import { QuestionCardComponent } from './question-card.component';
 import { WorkspaceEditorComponent } from './workspace-editor.component';
@@ -30,7 +33,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -126,6 +129,12 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
           </span>
         }
       </div>
+      @if (mapChip(); as mc) {
+        <button class="mapchip" [attr.data-kind]="mc.kind" (click)="panel.set('codemap')" [title]="mapChipTitle()">
+          <span [class.spin]="mc.kind === 'building'"><app-icon [name]="mc.kind === 'building' ? 'refresh-cw' : mc.kind === 'stale' || mc.kind === 'error' ? 'triangle-alert' : 'map'" /></span>
+          {{ mc.text }}
+        </button>
+      }
       <span class="spacer"></span>
       @if (agent.fileStatus(); as fs) {
         <button class="meter" (click)="agent.refreshFiles()" [disabled]="agent.refreshingFiles()" [title]="filesTooltip()"
@@ -462,6 +471,10 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @case ('changes') { <app-changes-panel (closed)="panel.set(null)" /> }
       @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
       @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
+      @case ('codemap') {
+        <app-codemap-panel [wsId]="workspaceId()" [name]="tabName(workspaceId())" [enabled]="!!wsOf(workspaceId())?.codeMap"
+          (closed)="panel.set(null)" (changed)="refreshList()" />
+      }
     }
     @if (creatingTask() && current()) {
       <app-task-dialog [workspaceId]="current()!.id" [workspaceName]="current()!.name" (closed)="taskClosed($event)" />
@@ -508,6 +521,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .logo .word { background: var(--logo); -webkit-background-clip: text; background-clip: text; color: transparent; }
     .by { color: var(--muted); font-size: 11.5px; margin-left: -4px; opacity: .8; align-self: center; padding-top: 3px; }
     @media (max-width: 900px) { .by { display: none; } }
+    .mapchip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; font-size: 12px; border-radius: 12px; color: var(--muted);
+      background: transparent; border: 1px solid var(--border); white-space: nowrap; }
+    .mapchip:hover { color: var(--heading); border-color: var(--accent); }
+    .mapchip[data-kind="ok"] { color: var(--text); }
+    .mapchip[data-kind="building"] { color: var(--accent); }
+    .mapchip[data-kind="stale"] { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 45%, var(--border)); }
+    .mapchip[data-kind="error"] { color: var(--red); }
     .convbar { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 14px 3px; font-size: 12.5px; color: var(--muted);
       background: var(--panel); border-bottom: 1px solid var(--border); }
     .conv-ic { font-size: 11px; opacity: .7; }
@@ -880,7 +900,29 @@ export class AppComponent {
   /** Stripe colour of the open workspace/task (none if it has no colour). */
   wsColor = computed(() => { const c = this.current()?.color; return c ? COLOR_HEX[c] : ''; });
   serverProblem = signal('');
-  panel = signal<'changes' | 'history' | 'help' | null>(null);
+  panel = signal<'changes' | 'history' | 'help' | 'codemap' | null>(null);
+  codemap = inject(CodeMapService);
+  /** The active workspace's code map, for the chip under the tabs (null: map turned off). */
+  mapChip = computed(() => {
+    const id = this.workspaceId();
+    if (!id || !this.wsOf(id)?.codeMap) return null;
+    const build = this.codemap.builds()[id];
+    const st = this.codemap.status()[id];
+    if (build && !build.error) return { kind: 'building' as const, text: build.files ? `Mapping ${build.files.toLocaleString()} files…` : 'Mapping…' };
+    if (build?.error) return { kind: 'error' as const, text: 'Map failed' };
+    if (!st) return { kind: 'loading' as const, text: 'Map' };
+    if (!st.exists || !st.meta) return { kind: 'empty' as const, text: 'Map: not built' };
+    return { kind: st.changedSince?.length ? ('stale' as const) : ('ok' as const), text: `Map · ${when(Date.parse(st.meta.builtAt) / 1000)}`, changed: st.changedSince ?? [] };
+  });
+  mapChipTitle() {
+    const c = this.mapChip();
+    if (!c) return '';
+    if (c.kind === 'stale') return `Code map: ${c.changed!.join(' and ')} changed since it was built. Click to update it.`;
+    if (c.kind === 'empty') return 'Code map: turned on, not built yet. Click to build it.';
+    if (c.kind === 'building') return 'Code map: building. Click to see progress.';
+    if (c.kind === 'error') return 'Code map: the last build failed. Click for details.';
+    return 'Code map: Claude looks things up in it before searching files. Click to update it.';
+  }
   dirtyCount = computed(() => this.agent.roots().reduce((n, r) => n + (r.dirty || 0), 0));
   isOpen = isOpen;
 
@@ -1071,6 +1113,11 @@ export class AppComponent {
 
   constructor() {
     this.agent.beforeRepoWrite = () => this.checkClash('commit');
+    // The code map chip: its workspace's status, whenever another workspace comes to the front.
+    effect(() => {
+      const id = this.workspaceId();
+      if (id && this.wsOf(id)?.codeMap) untracked(() => this.codemap.loadStatus(id));
+    });
     setInterval(() => { if (this.agent.tabs().some((s) => s.busy())) this.secTick.set(Date.now()); }, 1000);
     // While Claude works: count seconds, and shuffle the phrases once per run so each run feels different.
     effect((onCleanup) => {
@@ -1091,7 +1138,7 @@ export class AppComponent {
   }
 
   /** Reloads the workspace list, and closes tabs whose workspace was deleted. */
-  private refreshList(then?: (list: Workspace[]) => void) {
+  refreshList(then?: (list: Workspace[]) => void) {
     this.agent.workspaces().subscribe((list) => {
       this.workspaces.set(list);
       this.agent.setWorkspaceList(list);
