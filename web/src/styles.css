@@ -129,3 +129,16 @@ select { font: inherit; color: var(--text); background: var(--panel-2); border: 
 
 /* A list arriving after loading: fades in (switched off with reduce-motion by the rule above). */
 .rin-arrive { animation: rin-enter .25s ease-out both; }
+
+/* Tooltips (tip.directive.ts): one shared bubble, its accent edge on the side facing what it explains. */
+#rin-tip {
+  position: fixed; z-index: 1000; top: -999px; left: -999px; max-width: 280px; padding: 6px 10px;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px;
+  font: 12.5px/1.45 var(--ui); box-shadow: 0 6px 20px rgb(0 0 0 / .28); pointer-events: none;
+  opacity: 0; transform: translateY(2px); transition: opacity .12s ease, transform .12s ease; visibility: hidden;
+}
+#rin-tip.on { opacity: 1; transform: none; visibility: visible; }
+#rin-tip[data-side="below"] { border-top: 2px solid var(--accent); }
+#rin-tip[data-side="above"] { border-bottom: 2px solid var(--accent); transform: translateY(-2px); }
+#rin-tip[data-side].on { transform: none; }
+@media (prefers-reduced-motion: reduce) { #rin-tip { transition: none; } }

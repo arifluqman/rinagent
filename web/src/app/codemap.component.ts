@@ -3,6 +3,7 @@ import { AgentService } from './agent.service';
 import { CodeMapService } from './codemap.service';
 import { when } from './commits.component';
 import { IconComponent } from './icon.component';
+import { TipDirective } from './tip.directive';
 import { LoadingComponent } from './loading.component';
 import { DrawerComponent } from './panels.component';
 import { ThemeService } from './theme.service';
@@ -12,7 +13,7 @@ import { resolveColor } from './colors';
 @Component({
   selector: 'app-codemap-panel',
   standalone: true,
-  imports: [DrawerComponent, IconComponent, LoadingComponent],
+  imports: [DrawerComponent, IconComponent, LoadingComponent, TipDirective],
   template: `
     <app-drawer title="Code map" (closed)="closed.emit()">
       <p class="intro">
@@ -26,7 +27,7 @@ import { resolveColor } from './colors';
         <section>
           <h4>Off for {{ name }}</h4>
           <p class="muted">Turn it on, then build the map. You can turn it off again at any time.</p>
-          <button class="primary" (click)="setEnabled(true)" [disabled]="saving()"><app-icon name="map" /> Use a code map here</button>
+          <button class="primary" (click)="setEnabled(true)" [disabled]="saving()" tip="Turns the map on for this workspace. Nothing is read until you build it."><app-icon name="map" /> Use a code map here</button>
         </section>
       } @else {
         <!-- 1. graphify itself -->
@@ -39,13 +40,13 @@ import { resolveColor } from './colors';
             @if (svc.tool()!.installers.length) {
               @for (i of svc.tool()!.installers; track i.id; let first = $first) {
                 <div class="inst">
-                  <button [class.primary]="first" (click)="svc.installTool(i.id)" [disabled]="!!svc.install() && !svc.install()!.error">Install with {{ i.label }}</button>
+                  <button [class.primary]="first" (click)="svc.installTool(i.id)" [disabled]="!!svc.install() && !svc.install()!.error" tip="Runs the command shown, for your user only. No admin rights needed.">Install with {{ i.label }}</button>
                   <code>{{ i.command.join(' ') }}</code>
                 </div>
               }
             } @else {
               <p class="warn"><app-icon name="triangle-alert" /> {{ svc.tool()!.note }}</p>
-              <button (click)="svc.loadTool(true)"><app-icon name="refresh-cw" /> Look again</button>
+              <button (click)="svc.loadTool(true)" tip="Check again, for example after installing graphify yourself"><app-icon name="refresh-cw" /> Look again</button>
             }
             @if (svc.install(); as ins) {
               @if (!ins.done && !ins.error) { <app-loading label="Installing graphify" [since]="ins.since" /> }
@@ -70,7 +71,7 @@ import { resolveColor } from './colors';
               } @else {
                 <div class="building">
                   <app-loading [label]="b.text" [count]="b.files ? b.files.toLocaleString() + ' files to read' : ''" [since]="b.since" />
-                  <button (click)="svc.stop(wsId)" title="Stop building. graphify keeps the files it finished, so the next build picks up from there.">Stop</button>
+                  <button (click)="svc.stop(wsId)" tip="Stop building. graphify keeps the files it finished, so the next build picks up from there.">Stop</button>
                 </div>
                 @if (b.log.length) { <pre class="log">{{ b.log.slice(-4).join('\\n') }}</pre> }
                 <p class="muted">You can close this panel: the map keeps building, and the chip under the tabs shows when it's done.</p>
@@ -83,16 +84,16 @@ import { resolveColor } from './colors';
                     <td><b [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</b></td>
                     @if (r.error) { <td colspan="3" class="err">{{ r.error }}</td> }
                     @else {
-                      <td class="mono">{{ r.commit ? r.commit.slice(0, 8) : '' }}</td>
-                      <td>{{ (r.files ?? 0).toLocaleString() }} code files</td>
-                      <td class="muted">{{ (r.nodes ?? 0).toLocaleString() }} items</td>
-                      <td class="muted">@if (r.seconds != null) { {{ duration(r.seconds) }} }</td>
+                      <td class="mono" tip="The commit the map was built from">{{ r.commit ? r.commit.slice(0, 8) : '' }}</td>
+                      <td tip="Code files graphify read, after the leave-out rules">{{ (r.files ?? 0).toLocaleString() }} code files</td>
+                      <td class="muted" tip="Classes, methods, functions and files in the map">{{ (r.nodes ?? 0).toLocaleString() }} items</td>
+                      <td class="muted" [tip]="r.seconds != null ? 'How long this folder took to map' : ''">@if (r.seconds != null) { {{ duration(r.seconds) }} }</td>
                     }
                   </tr>
                 }
               </table>
               @if (m.apiCalls || m.apiEndpoints) {
-                <p class="muted">{{ m.apiLinks }} frontend call{{ m.apiLinks === 1 ? '' : 's' }} linked to backend endpoints
+                <p class="muted" tip="Angular HTTP calls matched by URL to the C# endpoints that serve them, so Claude can follow a click from a component to the backend.">{{ m.apiLinks }} frontend call{{ m.apiLinks === 1 ? '' : 's' }} linked to backend endpoints
                   ({{ m.apiCalls }} HTTP calls and {{ m.apiEndpoints }} endpoints found).</p>
               }
               @if (status()!.changedSince?.length) {
@@ -100,8 +101,8 @@ import { resolveColor } from './colors';
                   {{ status()!.changedSince!.length === 1 ? 'has' : 'have' }} new commits since then. Update the map so Claude sees them.</p>
               }
               <div class="acts">
-                <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="refresh-cw" /> Update now</button>
-                <button (click)="svc.build(wsId, true)" title="Read every file again instead of only the changed ones">Rebuild from scratch</button>
+                <button class="primary" (click)="svc.build(wsId, false)" tip="Reads only the files changed since the last build. The current map stays in use until it's done."><app-icon name="refresh-cw" /> Update now</button>
+                <button (click)="svc.build(wsId, true)" tip="Reads every file again. Use it after changing what's left out, or if the map looks wrong. The current map stays in use until it's done.">Rebuild from scratch</button>
               </div>
               <p class="muted small">Only updates when you click. Claude reads it from your next message, and is told it may be out of date for files changed since.</p>
 
@@ -109,30 +110,30 @@ import { resolveColor } from './colors';
               <form class="around" (submit)="$event.preventDefault(); openAround()">
                 <input [value]="q()" (input)="q.set($any($event.target).value)" placeholder="A class, method or file, e.g. ClaimsService"
                   aria-label="Draw the map around this class, method or file" />
-                <select [value]="depth()" (change)="depth.set(+$any($event.target).value)" aria-label="How far around it">
+                <select [value]="depth()" (change)="depth.set(+$any($event.target).value)" aria-label="How far around it" tip="How many links away from it to draw. More steps, busier drawing.">
                   <option value="1">1 step around</option><option value="2">2 steps around</option><option value="3">3 steps around</option>
                 </select>
-                <button class="primary" type="submit" [disabled]="!q().trim()"><app-icon name="search" /> Draw around it</button>
+                <button class="primary" type="submit" [disabled]="!q().trim()" tip="Draws it here with what it calls and what calls it"><app-icon name="search" /> Draw around it</button>
               </form>
               <p class="muted small">What it calls, what calls it, and their neighbours, drawn here in your theme's colours. Works on any size of map.</p>
               <div class="acts">
                 @if (tooBig()) {
-                  <button disabled [title]="'This map has ' + items().toLocaleString() + ' items, too many to draw at once: draw around something instead'"><app-icon name="map" /> Whole map</button>
+                  <span class="tipwrap" tabindex="0" [tip]="'This map has ' + items().toLocaleString() + ' items, too many to draw at once. Draw around something instead.'"><button disabled><app-icon name="map" /> Whole map</button></span>
                 } @else {
-                  <a class="btn" [href]="viewUrl('graph')" target="_blank" rel="noopener" title="Everything in the map as one graph you can drag and zoom"><app-icon name="map" /> Whole map</a>
+                  <a class="btn" [href]="viewUrl('graph')" target="_blank" rel="noopener" tip="Everything in the map as one graph you can drag and zoom"><app-icon name="map" /> Whole map</a>
                 }
-                <a class="btn" [href]="viewUrl('flow')" target="_blank" rel="noopener" title="Diagrams of how calls flow through the code, section by section"><app-icon name="arrow-right-left" /> Call flow</a>
-                <a class="btn" [href]="viewUrl('tree')" target="_blank" rel="noopener" title="Folders and files as a tree you can fold, with each file's classes and methods"><app-icon name="folder" /> Folders and files</a>
+                <a class="btn" [href]="viewUrl('flow')" target="_blank" rel="noopener" tip="Diagrams of how calls flow through the code, section by section"><app-icon name="arrow-right-left" /> Call flow</a>
+                <a class="btn" [href]="viewUrl('tree')" target="_blank" rel="noopener" tip="Folders and files as a tree you can fold, with each file's classes and methods"><app-icon name="folder" /> Folders and files</a>
               </div>
               <p class="muted small">These open in a browser tab, in your theme's colours. The first time takes a moment to draw.</p>
             } @else {
               <h4>No map yet</h4>
               <p class="muted">Building reads every code file in {{ folderNames() }} once. It takes a few seconds for small repos and a few minutes for very large ones.</p>
-              <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="map" /> Build the map</button>
+              <button class="primary" (click)="svc.build(wsId, false)" tip="Reads every code file once, offline. You can close this panel while it builds."><app-icon name="map" /> Build the map</button>
             }
           </section>
           <details class="skip" [open]="skipOpen()" (toggle)="skipOpen.set($any($event.target).open)">
-            <summary>Leave out of the map <span class="muted">({{ (status()?.skip ?? []).length }} rule{{ (status()?.skip ?? []).length === 1 ? '' : 's' }})</span></summary>
+            <summary tip="Files graphify skips. Claude can still read and edit them: they just aren't in the map.">Leave out of the map <span class="muted">({{ (status()?.skip ?? []).length }} rule{{ (status()?.skip ?? []).length === 1 ? '' : 's' }})</span></summary>
             @if (heavy().length) {
               <p class="muted small">The biggest folders in this map. Leave out the ones that aren't code you work on (icon packs, copied libraries, generated files):</p>
               <ul class="heavy">
@@ -140,9 +141,9 @@ import { resolveColor } from './colors';
                   <li>
                     <i class="sw" [style.background]="agent.aliasColors()[h.alias]"></i>
                     <span class="mono">{{ h.folder }}</span>
-                    <span class="muted">{{ h.label }} · {{ h.share }}% of its map · {{ h.files.toLocaleString() }} files</span>
+                    <span class="muted" [tip]="h.share + '% of ' + h.label + '\u2019s map is in this folder'">{{ h.label }} · {{ h.share }}% of its map · {{ h.files.toLocaleString() }} files</span>
                     @if (isSkipped(h.folder)) { <span class="muted">left out</span> }
-                    @else { <button (click)="skipFolder(h.folder)">Leave out</button> }
+                    @else { <button (click)="skipFolder(h.folder)" [tip]="'Adds ' + h.folder + ' to the rules below. Save, then rebuild from scratch.'">Leave out</button> }
                   </li>
                 }
               </ul>
@@ -150,17 +151,17 @@ import { resolveColor } from './colors';
             <label class="muted small" for="skiplist">One rule per line, written like <code>.gitignore</code> (folders end with <code>/</code>):</label>
             <textarea id="skiplist" rows="6" spellcheck="false" [value]="skipText()" (input)="skipDraft.set($any($event.target).value)"></textarea>
             <div class="acts">
-              <button class="primary" (click)="saveSkip()" [disabled]="skipDraft() === null">Save</button>
+              <button class="primary" (click)="saveSkip()" [disabled]="skipDraft() === null" tip="Saves the rules for this workspace. They apply from the next build.">Save</button>
               @if (skipNote()) { <span class="muted small">{{ skipNote() }}</span> }
             </div>
             <p class="muted small">Applies from the next build. Use <b>Rebuild from scratch</b> to drop what's already in the map. Nothing is written into your repos.</p>
           </details>
-          <p class="muted small">graphify {{ svc.tool()!.version }}</p>
+          <p class="muted small"><span tip="The graphify version that builds the map">graphify {{ svc.tool()!.version }}</span></p>
         }
 
         <section class="off">
-          <button (click)="setEnabled(false)" [disabled]="saving() || !!build()">Turn off for {{ name }}</button>
-          @if (status()?.exists) { <button (click)="remove()" [disabled]="!!build()">Delete the map files</button> }
+          <button (click)="setEnabled(false)" [disabled]="saving() || !!build()" tip="Claude stops using the map here. The map files are kept, so turning it back on needs no new build.">Turn off for {{ name }}</button>
+          @if (status()?.exists) { <button (click)="remove()" [disabled]="!!build()" tip="Deletes this workspace's map, its views and its leave-out rules. You can build it again later.">Delete the map files</button> }
           @if (error()) { <span class="err">{{ error() }}</span> }
         </section>
       }
@@ -190,6 +191,8 @@ import { resolveColor } from './colors';
     .around input { flex: 1 1 260px; font: inherit; font-size: 13px; padding: 5px 9px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
     .around input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     .around select { font: inherit; font-size: 13px; }
+    .tipwrap { display: inline-flex; border-radius: 8px; }
+    .tipwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .building { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     details.skip { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
     details.skip summary { cursor: pointer; color: var(--heading); font-size: 13.5px; }

@@ -1,3 +1,4 @@
+import { TipDirective } from './tip.directive';
 import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe, NgTemplateOutlet } from '@angular/common';
@@ -34,7 +35,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, TipDirective, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -131,7 +132,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         }
       </div>
       @if (mapChip(); as mc) {
-        <button class="mapchip" [attr.data-kind]="mc.kind" (click)="panel.set('codemap')" [title]="mapChipTitle()">
+        <button class="mapchip" [attr.data-kind]="mc.kind" (click)="panel.set('codemap')" [tip]="mapChipTitle()">
           <span [class.spin]="mc.kind === 'building'"><app-icon [name]="mc.kind === 'building' ? 'refresh-cw' : mc.kind === 'stale' || mc.kind === 'error' ? 'triangle-alert' : 'map'" /></span>
           {{ mc.text }}
         </button>

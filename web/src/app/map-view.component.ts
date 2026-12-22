@@ -3,6 +3,7 @@ import { AgentService } from './agent.service';
 import { resolveColor } from './colors';
 import { joinPath } from './editor';
 import { IconComponent } from './icon.component';
+import { TipDirective } from './tip.directive';
 import { LoadingComponent } from './loading.component';
 import { OpenerService } from './opener.service';
 import { ThemeService } from './theme.service';
@@ -43,7 +44,7 @@ function rgba(hex: string, a: number) {
 @Component({
   selector: 'app-map-view',
   standalone: true,
-  imports: [IconComponent, LoadingComponent],
+  imports: [IconComponent, LoadingComponent, TipDirective],
   host: { '(document:keydown.escape)': 'onEsc($event)' },
   template: `
     <div class="scrim" (click)="closed.emit()"></div>
@@ -56,19 +57,19 @@ function rgba(hex: string, a: number) {
           <div class="seg" role="radiogroup" aria-label="How far around it">
             @for (d of [1, 2, 3]; track d) {
               <button type="button" role="radio" [attr.aria-checked]="depth() === d" [class.on]="depth() === d" (click)="setDepth(d, box.value)"
-                [title]="d + (d === 1 ? ' step' : ' steps') + ' around it'">{{ d }}</button>
+                [tip]="d === 1 ? 'Only what it calls and what calls it' : d + ' steps: their neighbours too, out to ' + d + ' links away'">{{ d }}</button>
             }
           </div>
         </form>
         <div class="legend" aria-label="Key">
-          @for (r of data()?.repos ?? []; track r.alias) { <span><i class="sw" [style.background]="repoColor(r.alias)"></i>{{ r.label }}</span> }
-          <span><i class="ln http"></i>HTTP call</span>
-          <span><i class="ln call"></i>calls</span>
+          @for (r of data()?.repos ?? []; track r.alias) { <span [tip]="'Items in ' + r.label + ' are drawn in this colour'"><i class="sw" [style.background]="repoColor(r.alias)"></i>{{ r.label }}</span> }
+          <span tip="A frontend call matched by its URL to the backend endpoint that serves it"><i class="ln http"></i>HTTP call</span>
+          <span tip="One method or function calling another"><i class="ln call"></i>calls</span>
         </div>
-        <button class="ic" (click)="listMode.set(!listMode())" [class.on]="listMode()" [attr.aria-pressed]="listMode()" title="Show as a list">
+        <button class="ic" (click)="listMode.set(!listMode())" [class.on]="listMode()" [attr.aria-pressed]="listMode()" aria-label="Show as a list" [tip]="listMode() ? 'Back to the drawing' : 'Show as a list, grouped by folder: easier to read when the drawing is busy'">
           <app-icon name="rows-3" /></button>
-        <button class="ic" (click)="fit()" title="Fit everything in view" [disabled]="listMode()"><app-icon name="columns-2" /></button>
-        <button class="ic" (click)="closed.emit()" aria-label="Close the map (Esc)" title="Close (Esc)"><app-icon name="x" /></button>
+        <button class="ic" (click)="fit()" aria-label="Fit everything in view" tip="Fit everything in view" [disabled]="listMode()"><app-icon name="columns-2" /></button>
+        <button class="ic" (click)="closed.emit()" aria-label="Close the map (Esc)" tip="Close (Esc)"><app-icon name="x" /></button>
       </header>
 
       <div class="stage" [class.hidden]="listMode()">
@@ -79,7 +80,7 @@ function rgba(hex: string, a: number) {
             <p>{{ e }}</p>
             @if (suggestions().length) {
               <p class="muted">Did you mean</p>
-              <div class="sugg">@for (s of suggestions(); track s) { <button (click)="draw(s)">{{ s }}</button> }</div>
+              <div class="sugg">@for (s of suggestions(); track s) { <button (click)="draw(s)" [tip]="'Draw around ' + s">{{ s }}</button> }</div>
             }
           </div>
         }
@@ -88,16 +89,16 @@ function rgba(hex: string, a: number) {
             <div class="kind"><i class="sw" [style.background]="p.repo ? repoColor(p.repo) : 'var(--muted)'"></i>{{ kindName(p.kind) }}@if (p.repo) { · {{ repoLabel(p.repo) }} }</div>
             <h3>{{ p.label }}</h3>
             @if (p.file) { <div class="where mono">{{ p.file }}@if (p.line) { <span>:{{ p.line }}</span> }</div> }
-            <div class="counts">{{ counts(p.id).calls }} calls out · {{ counts(p.id).callers }} callers@if (counts(p.id).http) { · <b>{{ counts(p.id).http }} over HTTP</b> }</div>
+            <div class="counts" tip="Calls out: what it uses. Callers: what uses it. Over HTTP: frontend calls that reach it through an endpoint.">{{ counts(p.id).calls }} calls out · {{ counts(p.id).callers }} callers@if (counts(p.id).http) { · <b>{{ counts(p.id).http }} over HTTP</b> }</div>
             <div class="acts">
-              @if (p.file && p.repo && theme.editor() !== 'off') { <button (click)="openItem(p)"><app-icon name="external-link" /> Open</button> }
-              @if (!p.start) { <button (click)="draw(p.label)"><app-icon name="map" /> Draw around this</button> }
-              <button (click)="askAbout(p)"><app-icon name="message-square" /> Ask Claude</button>
+              @if (p.file && p.repo && theme.editor() !== 'off') { <button (click)="openItem(p)" tip="Open the file at this line in your editor"><app-icon name="external-link" /> Open</button> }
+              @if (!p.start) { <button (click)="draw(p.label)" tip="Make this the centre and draw what's around it"><app-icon name="map" /> Draw around this</button> }
+              <button (click)="askAbout(p)" tip="Starts a question about this in the message box, for you to finish and send"><app-icon name="message-square" /> Ask Claude</button>
             </div>
           </aside>
         }
         @if (data(); as d) {
-          <div class="stats">{{ d.items.length }} items · {{ d.links.length }} links@if (d.capped) { · <span title="Only the nearest 250 are drawn">nearest 250</span> }
+          <div class="stats">{{ d.items.length }} items · {{ d.links.length }} links@if (d.capped) { · <span class="tipped" tip="There are more than 250 around it. Only the nearest 250 are drawn: use fewer steps or draw around something smaller.">nearest 250</span> }
             <span class="hint">Scroll to zoom · drag to move · double-click to draw around</span></div>
         }
       </div>
@@ -110,7 +111,7 @@ function rgba(hex: string, a: number) {
               @for (i of r.items; track i.id) {
                 <li [class.start]="i.start">
                   <span class="k">{{ kindName(i.kind) }}</span>
-                  <button class="nm" (click)="select(i.id); listMode.set(false)">{{ i.label }}</button>
+                  <button class="nm" (click)="select(i.id); listMode.set(false)" tip="Show it in the drawing">{{ i.label }}</button>
                   @if (i.file) { <span class="mono muted">{{ i.file }}@if (i.line) {:{{ i.line }}}</span> }
                 </li>
               }
@@ -169,6 +170,7 @@ function rgba(hex: string, a: number) {
     .card .acts button { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 4px 10px; }
     .stats { position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: var(--muted); display: flex; gap: 14px; align-items: center; pointer-events: none; }
     .stats .hint { opacity: .7; }
+    .stats .tipped { pointer-events: auto; cursor: help; border-bottom: 1px dotted currentColor; }
     .list { flex: 1; overflow: auto; padding: 16px 22px; }
     .list h4 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; color: var(--heading); font-size: 13.5px; }
     .list ul { list-style: none; margin: 0; padding: 0; }
