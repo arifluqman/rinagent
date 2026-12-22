@@ -277,6 +277,7 @@ export class WorkspaceSession {
         break;
       }
       case 'tool': this.push({ kind: 'tool', id: e.id, name: e.name, input: e.input }); break;
+      case 'impact_note': this.push({ kind: 'impact', id: e.id, note: e.note }); break;
       case 'tool_result': {
         this.patch((x) => x.kind === 'tool' && x.id === e.id, { result: e.content, isError: e.isError });
         const tool = this.entries().find((x): x is Extract<Entry, { kind: 'tool' }> => x.kind === 'tool' && x.id === e.id);

@@ -2,7 +2,7 @@ import { TipDirective } from './tip.directive';
 import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe, NgTemplateOutlet } from '@angular/common';
-import { AgentService, Entry, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
+import { AgentService, CommitNote, Entry, ImpactKind, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { SessionState, WorkspaceSession } from './session';
@@ -383,6 +383,20 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
               }
             </div>
           }
+          @case ('impact') {
+            <div class="impact-note" role="note">
+              <span class="ico"><app-icon name="triangle-alert" /></span>
+              <div>
+                <div>Claude is committing in <b>{{ e.note.repo }}</b>, and {{ e.note.items.length === 1 ? 'a change' : e.note.items.length + ' changes' }} in it {{ e.note.items.length === 1 ? 'is' : 'are' }} used from {{ noteRepos(e.note) }}:</div>
+                <ul>
+                  @for (i of e.note.items; track i.name) {
+                    <li><span class="mono">{{ i.name }}</span> <span class="muted">{{ noteKind(i.kind) }}, used by {{ i.places.join(', ') }}</span></li>
+                  }
+                </ul>
+                <div class="muted">{{ noteStatus(e.note) }} Claude was told too. The commit isn't blocked.</div>
+              </div>
+            </div>
+          }
           @case ('turn') {
             <div class="turn">
               <span class="muted">Changed {{ e.files.length }} {{ e.files.length === 1 ? 'file' : 'files' }}</span>
@@ -470,7 +484,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         (closed)="editorClosed($event)" />
     }
     @switch (panel()) {
-      @case ('changes') { <app-changes-panel (closed)="panel.set(null)" /> }
+      @case ('changes') { <app-changes-panel (closed)="panel.set(null)" (around)="mapView.set($event)" (ask)="askFromChanges($event)" /> }
       @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
       @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
       @default {}
@@ -688,6 +702,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .ctxmeter.warn .ctx-bar span { background: var(--yellow); }
     .ctxmeter.over .ctx-bar span { background: var(--red); }
     .ctxmeter.over .ctx-num { color: var(--red); }
+    .impact-note { display: flex; gap: 9px; font-size: 12.5px; padding: 8px 11px; border: 1px solid var(--border); border-left: 3px solid var(--yellow);
+      border-radius: 6px; background: var(--panel); max-width: 760px; }
+    .impact-note .ico { color: var(--yellow); padding-top: 1px; }
+    .impact-note ul { margin: 4px 0; padding-left: 18px; }
+    .impact-note li { margin: 2px 0; }
+    .impact-note li .muted { margin-left: 6px; }
+    .impact-note .mono { font-family: var(--mono); color: var(--heading); }
     .compact-line { font-size: 12.5px; color: var(--fg); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
     .compact-line .ico { color: var(--accent); display: inline-block; }
     .compact-line .ico.spin { animation: spin 1.6s linear infinite; }
@@ -914,6 +935,18 @@ export class AppComponent {
   mapView = signal<{ q: string; depth: number } | null>(null);
   @ViewChild('input') private composer?: MentionInputComponent;
   /** "Ask Claude" in the map view: close it and put the question in the message box. */
+  noteRepos(n: CommitNote) { return [...new Set(n.items.flatMap((i) => i.repos))].join(' and '); }
+  noteKind(k: ImpactKind) { return ({ removed: 'removed or renamed', signature: 'signature changed', type: 'declaration or fields changed', body: 'changed' })[k]; }
+  noteStatus(n: CommitNote) {
+    return n.others.map((o) => o.changed
+      ? `${o.label} has uncommitted changes in ${o.changed} of the ${o.total} file${o.total === 1 ? '' : 's'} that use these.`
+      : `${o.label} has no changes in the ${o.total} file${o.total === 1 ? '' : 's'} that use these.`).join(' ');
+  }
+  /** "Ask Claude to check these" in the Changes panel: into the message box, panel closed unless docked. */
+  askFromChanges(text: string) {
+    if (this.theme.dock() !== 'dock') this.panel.set(null);
+    setTimeout(() => this.composer?.prefill(text));
+  }
   askFromMap(text: string) {
     this.mapView.set(null);
     setTimeout(() => this.composer?.prefill(text));

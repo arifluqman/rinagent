@@ -13,6 +13,7 @@ You type what you want, Claude reads and edits the code, and you approve each ch
 6. [Approve changes, answer questions](#6-approve-changes-answer-questions)
 7. [Review what changed](#7-review-what-changed)
    - [Commit from RinAgent](#commit-from-rinagent)
+   - [What else uses your changes (impact check)](#what-else-uses-your-changes-impact-check)
    - [See recent commits](#see-recent-commits)
 8. [Work on a task in its own branch](#8-work-on-a-task-in-its-own-branch)
    - [Several workspaces at once (tabs)](#several-workspaces-at-once-tabs)
@@ -314,6 +315,34 @@ working in this tab; if Claude is busy in another tab on the same repo, RinAgent
 
 Commits use your normal git name and email. RinAgent doesn't push: push from your editor or ask Claude.
 
+### What else uses your changes (impact check)
+
+In a workspace with a [code map](#code-map-optional), each changed file in **Changes → Uncommitted** gets a line per
+method it touches, saying how it changed and what uses it:
+
+- **removed or renamed** (red): the map has it, but the file doesn't any more. Anything calling it will break.
+- **signature changed** (yellow): its declaration line changed, so its parameters or return type may have.
+- **fields changed** / **declaration changed** (yellow): a class's or record's own lines, such as a `Response` record.
+- **changed**: only the body. Callers are probably fine, but they're listed to check.
+
+A coloured **⚠ Frontend** (or **⚠ Backend**) tag means something in the other repo uses it. Click the line for the list:
+direct callers, frontend calls that reach a backend endpoint over HTTP (with the route), the endpoint that sends a
+handler its Query or Command, and one step further to the screens behind them. Names are links that open the file at
+that line. **Draw around** shows it on the code map; **Ask Claude to check these** puts a request in the message box,
+listing every place with its file, for you to send or edit. Nothing goes to Claude unless you send it.
+
+**When you commit only one repo** and a ticked change is used from the other, a yellow note above the button says so,
+with **Show** to open those changes. It's a reminder, not a block: commit anyway if that's expected.
+
+**When Claude commits** (a `git commit` in its terminal), RinAgent checks the changes going in the same way. If something
+in another repo uses them, a note appears in the conversation, saying whether that repo has uncommitted changes in those
+files, and Claude is told too, so it can mention a frontend change that's still needed. The commit isn't blocked.
+
+It goes by the map, so it sees what the map sees: calls through reflection or strings, templates written as strings,
+and left-out folders aren't covered. The map can also be older than your code: the check finds each method in the file
+as it is now, and anything new since the last map update isn't listed yet. **Update now** in the Code map panel brings
+it up to date. After this RinAgent update, use **Rebuild from scratch** once so the map gets the handler links.
+
 ### See recent commits
 
 **Changes → Commits** lists the newest commits on a folder's current branch, newest first. With several folders, pick
@@ -441,6 +470,10 @@ nothing is written into your repos or your git settings.
 - **Controllers** with attribute routes (`[Route]`, `[RoutePrefix]`, `[HttpGet("…")]`…): linked to the action method.
 - **Minimal APIs** (`app.MapGet("…")`, `group.MapPost("…")` with `MapGroup("api/…")` prefixes in the same file): linked to
   the method that registers the route, such as `MapEndpoints()`, and from there to the query or command it sends.
+- **Handlers (CQRS / mediator).** Nothing calls a handler directly: an endpoint creates a `Query` or `Command` and sends
+  it. RinAgent links the code that creates it to the handler that takes it (a class implementing a `…Handler` interface,
+  such as `IRequestHandler<Query, Response>`), so "who uses this handler?" reaches the endpoint, and from there the
+  Angular screens. The panel shows how many it linked.
 
 So "who calls this endpoint?" finds the Angular service, and Claude can follow a click all the way from a component to
 the database. The panel shows how many calls and endpoints it found and how many it linked. Not linked: routes set up

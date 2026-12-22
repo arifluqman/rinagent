@@ -12,7 +12,8 @@ import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, rename
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { aroundData, buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, parsePageTheme, saveSkip, setMapsRoot, stopBuild, themePage, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
-import { repoChanges, workspaceChanges } from "./diffs.js";
+import { recentChanges, repoChanges, workspaceChanges } from "./diffs.js";
+import { repoImpact } from "./impact.js";
 import { API_VERSION } from "./version.js";
 import { listFolders } from "./folders.js";
 import { createTask, removeTaskWorktrees } from "./tasks.js";
@@ -160,6 +161,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const line = (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
     line({ result: await repoChanges(r, (p) => line(p)) });
     res.end();
+  });
+
+  // Impact check: for one repo's uncommitted changes, the methods they touch and what uses them (from the code map).
+  app.get("/api/workspaces/:id/impact/:alias", async (req, res) => {
+    const ws = getWs(req.params.id);
+    const r = ws?.roots.find((x) => x.alias === req.params.alias);
+    if (!ws || !r) return void res.status(404).json({ error: "unknown workspace or folder" });
+    if (!ws.codeMap) return void res.json({ alias: r.alias, builtAt: null, files: [], error: "The code map is off here." });
+    try { res.json(repoImpact(ws, r, await recentChanges(r))); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   // ---- Changes panel: Commits view and committing ----

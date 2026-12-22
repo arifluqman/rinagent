@@ -259,6 +259,8 @@ export class MapViewComponent implements OnInit, OnDestroy {
         return;
       }
       this.data.set(body as Around);
+      // an exact item asked for by its id (from the Changes panel): show its name instead
+      if (body.query && body.query !== q) { this.query = body.query; if (this.box) this.box.nativeElement.value = body.query; }
       this.render(true);
     } catch (e) {
       if (id === this.loadId) this.error.set((e as Error).message);

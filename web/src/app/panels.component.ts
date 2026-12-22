@@ -1,6 +1,7 @@
 import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewChild, computed, inject, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
-import { AgentService, CommitResult, FilePick, RootChanges, SessionSummary } from './agent.service';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { AgentService, CommitResult, FilePick, ImpactChange, ImpactKind, ImpactUse, RepoImpact, RootChanges, SessionSummary } from './agent.service';
+import { TipDirective } from './tip.directive';
 import { CommitLogComponent } from './commits.component';
 import { LoadingComponent, SkeletonComponent } from './loading.component';
 import { IconComponent, fileIcon, statusIcon } from './icon.component';
@@ -90,7 +91,7 @@ function readView(): 'uncommitted' | 'commits' {
 @Component({
   selector: 'app-changes-panel',
   standalone: true,
-  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule, LoadingComponent, SkeletonComponent, IconComponent],
+  imports: [DrawerComponent, DiffViewComponent, CommitLogComponent, FormsModule, LoadingComponent, SkeletonComponent, IconComponent, NgTemplateOutlet, TipDirective],
   template: `
     <app-drawer title="Changes" (closed)="closed.emit()">
       <div actions class="views" role="tablist" aria-label="Changes panel view">
@@ -124,6 +125,10 @@ function readView(): 'uncommitted' | 'commits' {
             <span class="spacer"></span>
             <button class="primary" (click)="commit()" [disabled]="!canCommit()" [title]="commitHint()">{{ committing() ? 'Committing…' : commitLabel() }}</button>
           </div>
+          @if (crossNote(); as n) {
+            <div class="cross" role="note"><app-icon name="triangle-alert" />
+              <span>{{ n.text }} <button class="link" (click)="showCross()">Show</button></span></div>
+          }
           @for (r of results(); track r.alias) {
             @if (r.ok) { <div class="ok">✓ Committed <span class="mono">{{ r.sha }}</span> to {{ r.label }} ({{ r.files }} file{{ r.files === 1 ? '' : 's' }})</div> }
             @else { <div class="error">✗ {{ r.label }}: nothing committed. {{ r.error }}</div> }
@@ -145,6 +150,7 @@ function readView(): 'uncommitted' | 'commits' {
             }
             <span [style.color]="agent.aliasColors()[r.alias]">{{ r.label }}</span>
             @if (scanning()[r.alias]; as s) { <app-loading [label]="scanLabel(s.progress, true)" [count]="scanCount(s.progress)" [since]="s.since" /> }
+            @else if (impacts()[r.alias] === 'loading') { <app-loading label="Checking what uses these changes" /> }
             <span class="muted">{{ r.files.length }} file{{ r.files.length === 1 ? '' : 's' }} in <span class="mono">{{ r.path }}</span></span></h4>
           @if (r.error) { <div class="error">{{ r.error }}</div> }
           @for (f of r.files; track f.path) {
@@ -168,6 +174,42 @@ function readView(): 'uncommitted' | 'commits' {
                     [title]="'Open in your editor, at the first change'"><app-icon name="external-link" /> Open</button>
                 }
               </div>
+              @if (impactOf(r.alias, f.path); as fi) {
+                <div class="impact">
+                  @for (c of fi.changes; track c.ref.id) {
+                    @let key = impKey(r.alias, f.path, c.ref.id);
+                    <div class="imp" [attr.data-kind]="c.kind">
+                      <button class="imp-row" (click)="toggleImp(key)" [attr.aria-expanded]="impOpen().has(key)"
+                        [tip]="impOpen().has(key) ? 'Hide what uses it' : 'Show what uses it, from the code map'">
+                        <span class="k"><app-icon [name]="kindIcon(c.kind)" /></span>
+                        <span class="nm mono">{{ c.ref.name }}</span>
+                        <span class="kd">{{ kindText(c) }}</span>
+                        <span class="muted">· {{ useText(c) }}</span>
+                        @for (o of otherRepos(c, r.alias); track o) {
+                          <span class="xr" [style.color]="agent.aliasColors()[o]" [tip]="'Used from ' + repoLabel(o) + ': check it still fits'"><app-icon name="triangle-alert" /> {{ repoLabel(o) }}</span>
+                        }
+                      </button>
+                      @if (impOpen().has(key)) {
+                        <div class="uses" animate.enter="open-anim">
+                          @if (c.uses.length) {
+                            <ul><ng-container *ngTemplateOutlet="useList; context: { $implicit: c.uses, alias: r.alias }" /></ul>
+                            @if (c.more) { <div class="muted more">and {{ c.more }} more</div> }
+                          } @else {
+                            <div class="muted">{{ c.kind === 'removed' ? 'Nothing in the map calls it.' : 'Nothing in the map uses it.' }}</div>
+                          }
+                          <div class="imp-acts">
+                            <button (click)="drawAround(c)" tip="Draw it on the code map, with what calls it and what it calls"><app-icon name="map" /> Draw around</button>
+                            @if (c.uses.length) {
+                              <button (click)="askCheck(r.alias, f.path, c)" tip="Puts a request in the message box for Claude to check these still work with your change. Nothing is sent until you send it.">
+                                <app-icon name="message-square" /> Ask Claude to check these</button>
+                            }
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              }
               @if (open().has(r.alias + f.path)) {
                 <div animate.enter="open-anim" animate.leave="close-anim"><app-diff-view [patch]="f.patch" [path]="f.path" [openPath]="f.status === 'deleted' ? undefined : abs(r, f.path)" /></div>
               }
@@ -185,10 +227,50 @@ function readView(): 'uncommitted' | 'commits' {
         </section>
       }
       }
+      <ng-template #useList let-uses let-alias="alias">
+        @for (u of uses; track u.ref.id) {
+          <li [class.other]="u.ref.repo && u.ref.repo !== alias">
+            <span class="how" [attr.data-how]="u.how" [tip]="howTip(u)"><app-icon [name]="howIcon(u.how)" /> {{ howText(u) }}</span>
+            @if (u.ref.repo) { <i class="sw" [style.background]="agent.aliasColors()[u.ref.repo]" [tip]="repoLabel(u.ref.repo)"></i> }
+            @if (canOpen(u, alias)) {
+              <button class="ref mono" (click)="openRef(u, alias)" [tip]="'Open ' + u.ref.file + (u.ref.line ? ' at line ' + u.ref.line : '') + ' in your editor'">{{ u.ref.name }}</button>
+            } @else { <span class="ref mono">{{ u.ref.name }}</span> }
+            @if (u.also?.length) {
+              <ul><ng-container *ngTemplateOutlet="useList; context: { $implicit: u.also, alias: alias }" /></ul>
+              @if (u.alsoMore) { <div class="muted more">and {{ u.alsoMore }} more</div> }
+            }
+          </li>
+        }
+      </ng-template>
     </app-drawer>
   `,
   styles: [`
     section { margin-bottom: 18px; }
+    .impact { border-top: 1px solid var(--border); padding: 4px 8px 4px 30px; display: flex; flex-direction: column; gap: 2px; }
+    .imp-row { display: flex; align-items: baseline; gap: 7px; width: 100%; text-align: left; border: none; background: none; padding: 3px 4px; border-radius: 5px;
+      font-size: 12.5px; color: var(--text); flex-wrap: wrap; }
+    .imp-row:hover { background: var(--panel-2); }
+    .imp .k { color: var(--muted); align-self: center; display: inline-flex; }
+    .imp[data-kind="removed"] .k, .imp[data-kind="removed"] .kd { color: var(--red); }
+    .imp[data-kind="signature"] .k, .imp[data-kind="signature"] .kd, .imp[data-kind="type"] .k, .imp[data-kind="type"] .kd { color: var(--yellow); }
+    .imp .nm { color: var(--heading); }
+    .imp .kd { font-size: 12px; color: var(--muted); }
+    .xr { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; border: 1px solid currentColor; border-radius: 9px; padding: 0 7px; }
+    .uses { padding: 2px 0 8px 22px; font-size: 12.5px; }
+    .uses ul { list-style: none; margin: 0; padding: 0; }
+    .uses ul ul { padding-left: 18px; border-left: 1px solid var(--border); margin: 2px 0 2px 6px; }
+    .uses li { padding: 2px 0; }
+    .uses li > .how, .uses li > .sw, .uses li > .ref { vertical-align: middle; }
+    .how { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); margin-right: 6px; }
+    .how[data-how="http"], .how[data-how="sends"] { color: var(--accent); }
+    .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+    .ref { border: none; background: none; padding: 0; color: var(--text); font-size: 12.5px; cursor: default; }
+    button.ref { cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+    button.ref:hover { color: var(--heading); text-decoration-color: var(--accent); }
+    li.other > .ref { color: var(--heading); }
+    .more { padding: 2px 0 0; }
+    .imp-acts { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    .imp-acts button { font-size: 12px; padding: 2px 10px; display: inline-flex; align-items: center; gap: 5px; }
     h4 { margin: 0 0 8px; display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
     .file { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; overflow: hidden; }
     .head { display: flex; gap: 8px; align-items: center; padding: 5px 10px; cursor: pointer; background: var(--panel-2); }
@@ -215,6 +297,10 @@ function readView(): 'uncommitted' | 'commits' {
     .primary { border-color: var(--accent); color: var(--heading); }
     .primary:disabled { border-color: var(--border); }
     .ok { color: var(--green); font-size: 13px; }
+    .cross { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--text); padding: 6px 9px; border-radius: 6px;
+      border: 1px solid var(--border); border-left: 3px solid var(--yellow); background: var(--bg); }
+    .cross app-icon { color: var(--yellow); }
+    .link { border: none; background: none; padding: 0; color: var(--accent); text-decoration: underline; font-size: inherit; cursor: pointer; }
     h4 input, .head input { accent-color: var(--accent); margin: 0; }
     .review { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
     .review button { border-color: var(--accent); }
@@ -401,6 +487,8 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
       // Put it in place, in the workspace's folder order.
       this.roots.update((list) => order.map((o) => (o.alias === alias ? result : list.find((x) => x.alias === o.alias))).filter((x): x is RootChanges => !!x));
       this.scanning.update((s) => { const n = { ...s }; delete n[alias]; return n; });
+      if (result.files.length && !result.error) this.loadImpact(alias, ac);
+      else this.impacts.update((m) => { const n = { ...m }; delete n[alias]; return n; });
       if (Object.keys(this.scanning()).length) return;
       this.loading.set(false);
       this.loaded = true;
@@ -418,6 +506,109 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
     }
   }
   ngOnDestroy() { this.abort?.abort(); }
+
+  // ---- impact check: what uses each change (from the code map) ----
+  @Output() around = new EventEmitter<{ q: string; depth: number }>();
+  @Output() ask = new EventEmitter<string>();
+  impacts = signal<Record<string, RepoImpact | 'loading'>>({});
+  impOpen = signal(new Set<string>());
+  private loadImpact(alias: string, ac: AbortController) {
+    this.impacts.update((m) => ({ ...m, [alias]: 'loading' }));
+    const drop = () => this.impacts.update((m) => { const n = { ...m }; delete n[alias]; return n; });
+    this.agent.impact(alias).subscribe({
+      next: (res) => { if (ac.signal.aborted) return; res.error ? drop() : this.impacts.update((m) => ({ ...m, [alias]: res })); },
+      error: () => { if (!ac.signal.aborted) drop(); },
+    });
+  }
+  impactOf(alias: string, path: string) {
+    const ri = this.impacts()[alias];
+    return ri && ri !== 'loading' ? ri.files.find((f) => f.path === path) ?? null : null;
+  }
+  impKey = (alias: string, path: string, id: string) => `${alias}|${path}|${id}`;
+  toggleImp(key: string) { const s = new Set(this.impOpen()); s.has(key) ? s.delete(key) : s.add(key); this.impOpen.set(s); }
+  kindIcon = (k: ImpactKind) => ({ removed: 'circle-minus', signature: 'triangle-alert', type: 'file-code', body: 'pencil' } as const)[k];
+  kindText(c: ImpactChange) {
+    if (c.kind === 'removed') return 'removed or renamed';
+    if (c.kind === 'signature') return c.ref.name.endsWith('()') ? 'signature changed' : 'declaration changed';
+    return c.kind === 'type' ? 'fields changed' : 'changed';
+  }
+  /** How many places it reaches, through HTTP and sends links too (each counted once). */
+  useText(c: ImpactChange) {
+    const ids = new Set<string>();
+    const walk = (us: ImpactUse[]) => { for (const u of us) { ids.add(u.ref.id); walk(u.also ?? []); } };
+    walk(c.uses);
+    const n = ids.size + c.more;
+    if (!n) return 'nothing in the map uses it';
+    return c.uses.length === n ? `${n} ${c.kind === 'type' ? 'use' : 'caller'}${n === 1 ? '' : 's'}` : `reaches ${n}${c.more ? '+' : ''} places`;
+  }
+  private reached(u: ImpactUse, out: Set<string>) { if (u.ref.repo) out.add(u.ref.repo); for (const a of u.also ?? []) this.reached(a, out); return out; }
+  /** The other repos a change reaches (directly or through HTTP and sends links). */
+  otherRepos(c: ImpactChange, alias: string) {
+    const s = new Set<string>();
+    for (const u of c.uses) this.reached(u, s);
+    s.delete(alias);
+    return [...s];
+  }
+  repoLabel(alias: string) { return this.agent.roots().find((r) => r.alias === alias)?.label ?? alias; }
+  howIcon = (h: ImpactUse['how']) => ({ call: 'code-xml', http: 'globe', sends: 'arrow-right-left', type: 'file-code' } as const)[h];
+  howText(u: ImpactUse) {
+    if (u.how === 'http') return u.detail ?? 'HTTP';
+    if (u.how === 'sends') return 'sends ' + (u.detail ?? 'it');
+    return u.how === 'type' ? 'uses it' : 'calls it';
+  }
+  howTip(u: ImpactUse) {
+    if (u.how === 'http') return `A frontend call reaching it over HTTP (${u.detail}), matched by its URL`;
+    if (u.how === 'sends') return `Creates ${u.detail} and sends it, which runs this handler`;
+    if (u.how === 'type') return 'Names this type: a parameter, a field, or a handler\u2019s Query or Response';
+    return 'Calls it directly';
+  }
+  private rootOf(u: ImpactUse, alias: string) { return this.agent.roots().find((r) => r.alias === (u.ref.repo ?? alias)); }
+  canOpen(u: ImpactUse, alias: string) { return this.theme.editor() !== 'off' && !!u.ref.file && !!this.rootOf(u, alias); }
+  openRef(u: ImpactUse, alias: string) { const r = this.rootOf(u, alias); if (r && u.ref.file) this.opener.open(joinPath(r.path, u.ref.file), u.ref.line ?? undefined); }
+  drawAround(c: ImpactChange) { this.around.emit({ q: c.ref.id, depth: 2 }); }
+  /** A request for Claude to check the uses, put in the message box (not sent). */
+  askCheck(alias: string, path: string, c: ImpactChange) {
+    const lines: string[] = [];
+    const walk = (us: ImpactUse[], depth: number, from: string) => {
+      for (const u of us) {
+        const where = u.ref.file ? ` in @${u.ref.repo ?? from}/${u.ref.file}${u.ref.line ? `:${u.ref.line}` : ''}` : '';
+        lines.push(`${'  '.repeat(depth)}- \`${u.ref.name}\`${where} (${this.howText(u)})`);
+        if (u.also?.length) walk(u.also, depth + 1, u.ref.repo ?? from);
+      }
+    };
+    walk(c.uses, 0, alias);
+    const text = `I changed \`${c.ref.name}\` in @${alias}/${path} (${this.kindText(c)}). The code map says these use it:\n${lines.join('\n')}`
+      + `${c.more ? `\n(and ${c.more} more)` : ''}\n\nCheck that each of these still works with my change, and tell me what needs updating. Don't edit anything yet.`;
+    this.ask.emit(text);
+  }
+  /** Soft note before committing: ticked changes that reach a repo with nothing ticked. */
+  crossNote = computed(() => {
+    const pick = this.pickedFiles(), picked = new Set(Object.keys(pick));
+    const hits: { name: string; repos: string[] }[] = [];
+    for (const [alias, ri] of Object.entries(this.impacts())) {
+      if (ri === 'loading' || !picked.has(alias)) continue;
+      for (const f of ri.files) {
+        if (!pick[alias]?.includes(f.path)) continue;
+        for (const c of f.changes) {
+          const out = this.otherRepos(c, alias).filter((o) => !picked.has(o));
+          if (out.length) hits.push({ name: c.ref.name, repos: out });
+        }
+      }
+    }
+    if (!hits.length) return null;
+    const repos = [...new Set(hits.flatMap((h) => h.repos))].map((a) => this.repoLabel(a));
+    const names = hits.slice(0, 2).map((h) => h.name).join(' and ') + (hits.length > 2 ? ` and ${hits.length - 2} more` : '');
+    return { text: `${names} ${hits.length === 1 ? 'is' : 'are'} used from ${repos.join(' and ')}, which has nothing in this commit. Commit anyway if that's expected.` };
+  });
+  /** Opens every change that reaches another repo. */
+  showCross() {
+    const s = new Set(this.impOpen());
+    for (const [alias, ri] of Object.entries(this.impacts())) {
+      if (ri === 'loading') continue;
+      for (const f of ri.files) for (const c of f.changes) if (this.otherRepos(c, alias).length) s.add(this.impKey(alias, f.path, c.ref.id));
+    }
+    this.impOpen.set(s);
+  }
 
   toggle(key: string) {
     const s = new Set(this.open());

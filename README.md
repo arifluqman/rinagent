@@ -53,7 +53,12 @@ descriptions and lines are original, and member names are used only to say which
   next to the config, merged, plus RinAgent's own frontend→backend links (Angular `HttpClient`/Kendo URLs matched to
   ASP.NET attribute routes and Minimal API `Map*`/`MapGroup` routes, added as `calls` edges; `server/src/apilinks.ts`).
   A per-workspace leave-out list (`maps/<ws>/skip.json`) reaches graphify as a temporary `core.excludesFile` through
-  `GIT_CONFIG_*` variables; builds can be stopped (the process tree is ended). Claude gets a short note and a once-per-reply
+  `GIT_CONFIG_*` variables; builds can be stopped (the process tree is ended). Mediator handlers are linked to the code
+  that creates their Query/Command (`addCqrsEdges`), from graphify's own `calls` and `generic_arg` edges.
+- **Impact check** (`server/src/impact.ts`): maps each uncommitted hunk to the methods it touches (each mapped method is
+  found again in the current file; a method runs until the next one starts) and lists their callers through `calls`,
+  HTTP and sends edges. Shown in the Changes panel, as a soft note when committing one repo, and when Claude runs
+  `git commit` (a PreToolUse hook adds `additionalContext` and sends an `impact_note` event). Claude gets a short note and a once-per-reply
   nudge (PreToolUse hook) before searches; read-only lookups on that map are approved automatically. Updates only on
   click. "Draw around it" is RinAgent's own view (`web/src/app/map-view.component.ts`, vis-network, theme and folder
   colours, data from `GET …/codemap/around`); the whole map, call flow and folder tree are graphify's pages, restyled to

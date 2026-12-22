@@ -149,6 +149,14 @@ export function parseGitDiff(out: string): ChangedFile[] {
 export type ScanProgress = { phase: "diff" } | { phase: "untracked"; done: number; total: number };
 const MAX_UNTRACKED = 200;
 
+/** The last scan of each repo (by path), so the impact check can reuse what the Changes panel just loaded. */
+const lastChanges = new Map<string, { at: number; files: ChangedFile[] }>();
+export async function recentChanges(r: WorkspaceRoot, maxAgeMs = 120_000): Promise<ChangedFile[]> {
+  const hit = lastChanges.get(r.path);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.files;
+  return (await repoChanges(r)).files;
+}
+
 /** Everything uncommitted in one repo. `onProgress` hears how far it has got (for the panel's counter). */
 export async function repoChanges(r: WorkspaceRoot, onProgress?: (p: ScanProgress) => void): Promise<RootChanges> {
   const base = { alias: r.alias, label: r.label, path: r.path };
@@ -169,6 +177,7 @@ export async function repoChanges(r: WorkspaceRoot, onProgress?: (p: ScanProgres
       const patch = text === null ? "(binary or large file)" : createTwoFilesPatch("/dev/null", rel, "", text, "", "", { context: 3 });
       files.push({ path: rel, status: "untracked", patch, ...countLines(text === null ? "" : patch) });
     }
+    lastChanges.set(r.path, { at: Date.now(), files });
     return { ...base, files };
   } catch (err: any) {
     return { ...base, files: [], error: String(err?.stderr || err?.message || err).trim() || "Not a git repo" };

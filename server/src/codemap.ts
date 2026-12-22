@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, wr
 import os from "node:os";
 import path from "node:path";
 import type { Workspace } from "./config.js";
-import { addApiEdges, findApiLinks } from "./apilinks.js";
+import { addApiEdges, addCqrsEdges, findApiLinks } from "./apilinks.js";
 
 interface RunResult { code: number; out: string; err: string }
 /** Runs a program; `onLine` hears its output line by line (stdout and stderr). */
@@ -143,7 +143,7 @@ const repoGraph = (wsId: string, alias: string) => path.join(mapDir(wsId), safe(
 export interface RepoMapInfo { alias: string; label: string; commit: string | null; files: number | null; nodes: number | null; seconds?: number; error?: string }
 /** A folder that takes up a big share of a repo's map (a candidate to leave out if it isn't your code). */
 export interface HeavyFolder { alias: string; label: string; folder: string; items: number; files: number; share: number }
-export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; apiCalls: number; apiEndpoints: number; heavy?: HeavyFolder[] }
+export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; sendLinks?: number; apiCalls: number; apiEndpoints: number; heavy?: HeavyFolder[] }
 export interface MapStatus {
   enabled: boolean;
   exists: boolean;
@@ -318,11 +318,12 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
     const roots = ws.roots.filter((r) => ok.some((o) => o.alias === r.alias));
     const api = await findApiLinks(roots);
     const apiLinks = addApiEdges({ nodes: graph.nodes, links: linksOf(graph) }, api.links, ok.length === 1);
+    const sendLinks = addCqrsEdges({ nodes: graph.nodes, links: linksOf(graph) });
     writeFileSync(mapFile(ws.id), JSON.stringify(graph));
     rmSync(merged, { force: true }); // map.json has it all
     rmSync(viewsDir(ws.id), { recursive: true, force: true }); // drawn from the old map: made again when asked
 
-    const meta: MapMeta = { builtAt: new Date().toISOString(), graphifyVersion: tool.version, repos, apiLinks, apiCalls: api.calls.length, apiEndpoints: api.endpoints.length, heavy };
+    const meta: MapMeta = { builtAt: new Date().toISOString(), graphifyVersion: tool.version, repos, apiLinks, apiCalls: api.calls.length, apiEndpoints: api.endpoints.length, sendLinks, heavy };
     writeFileSync(metaFile(ws.id), JSON.stringify(meta, null, 1));
   } finally {
     building.delete(ws.id);
@@ -349,9 +350,9 @@ export function useLocalLibraries(html: string) {
   return LOCAL_LIBS.reduce((h, [re, local]) => h.replace(re, local), html);
 }
 
-interface MapNode { id: string; label?: string; source_file?: string; source_location?: string; file_type?: string; type?: string; repo?: string; _callable_class?: boolean }
-interface MapLink { source: string; target: string; relation?: string; context?: string; confidence?: string }
-interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: MapNode[]; links: MapLink[]; hyperedges?: unknown[] }
+export interface MapNode { id: string; label?: string; source_file?: string; source_location?: string; file_type?: string; type?: string; repo?: string; _callable_class?: boolean }
+export interface MapLink { source: string; target: string; relation?: string; context?: string; confidence?: string; source_location?: string; target_location?: string }
+export interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: MapNode[]; links: MapLink[]; hyperedges?: unknown[] }
 
 /**
  * A graph's list of links. graphify has called it "links" and, in newer versions, "edges": this is the list either way
@@ -367,7 +368,7 @@ export function linksOf(g: { links?: unknown; edges?: unknown }): any[] {
 const linksKey = (like: object) => (Array.isArray((like as { edges?: unknown }).edges) && !Array.isArray((like as { links?: unknown }).links) ? "edges" : "links");
 
 /** Maps are big (tens of MB for a large repo): keep the last few parsed, until the file changes. */
-const mapCache = new Map<string, { mtime: number; g: MapGraph; raw: object }>();
+const mapCache = new Map<string, { mtime: number; g: MapGraph; raw: object; index?: MapIndex }>();
 function readMapCached(wsId: string): { g: MapGraph; raw: object } {
   const file = mapFile(wsId);
   const mtime = statSync(file).mtimeMs;
@@ -382,8 +383,57 @@ function readMapCached(wsId: string): { g: MapGraph; raw: object } {
 }
 const readMap = (wsId: string) => readMapCached(wsId).g;
 
+/** Lookups over one map, built once per map (kept with the parsed map until it changes). */
+export interface MapIndex {
+  g: MapGraph;
+  byId: Map<string, MapNode>;
+  /** "calls" links into each item (including RinAgent's HTTP and sends links). */
+  callers: Map<string, MapLink[]>;
+  /** Types used by name: "references", "inherits" and "implements" links into each item. */
+  refs: Map<string, MapLink[]>;
+  /** Items per file: key `repo|path` (repo "" in a one-folder map). */
+  byFile: Map<string, MapNode[]>;
+  /** Method → its class; class → the class it's nested in. */
+  owner: Map<string, string>;
+}
+export function mapIndex(wsId: string): MapIndex | null {
+  if (!existsSync(mapFile(wsId))) return null;
+  const hit = readMapCached(wsId) as { g: MapGraph; raw: object; index?: MapIndex };
+  if (hit.index) return hit.index;
+  const { g } = hit;
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const callers = new Map<string, MapLink[]>(), refs = new Map<string, MapLink[]>(), byFile = new Map<string, MapNode[]>(), owner = new Map<string, string>();
+  for (const l of g.links) {
+    if (l.relation === "calls") (callers.get(l.target) ?? callers.set(l.target, []).get(l.target)!).push(l);
+    else if (l.relation === "method") owner.set(l.target, l.source);
+    else if (l.relation === "references" || l.relation === "inherits" || l.relation === "implements") (refs.get(l.target) ?? refs.set(l.target, []).get(l.target)!).push(l);
+    else if (l.relation === "contains" && byId.get(l.source)?._callable_class && byId.get(l.target)?._callable_class) owner.set(l.target, l.source);
+  }
+  for (const n of g.nodes) {
+    if (!n.source_file || n.file_type === "external") continue;
+    const k = `${n.repo ?? ""}|${slash(n.source_file)}`;
+    (byFile.get(k) ?? byFile.set(k, []).get(k)!).push(n);
+  }
+  return (hit.index = { g, byId, callers, refs, byFile, owner });
+}
+/** Class.Method(), with the outer class for nested ones (CreateBank.Handler.Handle()). */
+export function qualifiedName(wsId: string, id: string): string { return nameIn(mapIndex(wsId), id); }
+export function nameIn(ix: MapIndex | null, id: string): string {
+  const n = ix?.byId.get(id);
+  if (!ix || !n) return id;
+  const label = (n.label ?? id).replace(/^\./, "");
+  if (!label.endsWith("()")) return label;
+  const cls = ix.owner.get(id), clsName = cls ? ix.byId.get(cls)?.label ?? "" : "";
+  if (!clsName) return label;
+  const outer = ix.owner.get(cls!), outerName = outer ? ix.byId.get(outer)?.label : "";
+  return `${outerName ? outerName + "." : ""}${clsName}.${label.replace(/\(\)$/, "").split(".").pop()}()`;
+}
+export function mapBuiltAt(wsId: string): string | null { return readMeta(wsId)?.builtAt ?? null; }
+
 /** Where things called `q` are: exact names first (Name, Name(), Class.Name(), file name), else names containing it. */
 function findStarts(g: MapGraph, q: string) {
+  const byId = g.nodes.find((n) => n.id === q.trim()); // an exact item (from the impact check)
+  if (byId) return { starts: [byId], suggestions: [] as string[] };
   const want = q.trim().toLowerCase().replace(/\(\)$/, "");
   const name = (n: MapGraph["nodes"][number]) => (n.label ?? "").toLowerCase().replace(/\(\)$/, "").replace(/^\./, "");
   const exact = g.nodes.filter((n) => n.file_type !== "external" && (name(n) === want || name(n).endsWith("." + want) || (n.source_file ?? "").toLowerCase().endsWith("/" + want)));
@@ -448,6 +498,7 @@ export function aroundData(ws: Workspace, q: string, depth = 2): AroundData {
   const g = readMap(ws.id);
   const { starts, suggestions } = findStarts(g, q);
   if (!starts.length) throw new ViewError(`Nothing called "${q}" in the map.`, suggestions);
+  if (starts.length === 1 && starts[0].id === q.trim()) q = qualifiedName(ws.id, q.trim()); // shown, not the id
   const cap = 250;
   const sub = around(g, starts.map((n) => n.id), d, cap);
   const startIds = new Set(starts.map((n) => n.id));

@@ -19,6 +19,7 @@ import { findRecentPlan, planDirectories } from "./plans.js";
 import { changedBetween, restore, snapshot, type ChangedFile } from "./snapshots.js";
 import { headOf, markClaudeCommits } from "./commits.js";
 import { graphifyInfo, isFileSearch, isMapLookup, mapForClaude, type MapForClaude } from "./codemap.js";
+import { commitImpact, type CommitNote } from "./impact.js";
 import { isPersona, isVoiceLevel, personaPrompt, type PersonaId, type VoiceLevel } from "./persona.js";
 
 /** Events sent from server → browser. Kept small and UI-friendly instead of forwarding raw SDK messages. */
@@ -29,6 +30,7 @@ export type AgentEvent =
   | { type: "text_delta"; text: string } // streaming: append to the live text block
   | { type: "text_end"; text: string } // streaming: final text of the oldest live block
   | { type: "tool"; id: string; name: string; input: unknown }
+  | { type: "impact_note"; id: string; note: CommitNote } // before Claude commits: what in the other repos uses the changes
   | { type: "tool_result"; id: string; isError: boolean; content: string }
   | { type: "permission"; id: string; toolName: string; input: unknown; always?: AlwaysOption[] }
   | { type: "question"; id: string; questions: Question[] } // AskUserQuestion: Claude asks you to choose
@@ -636,7 +638,23 @@ export class AgentSession {
           `A code map exists: ${this.map.exe} query "<question>" --graph "${this.map.graph}" (or def / callers / callees NAME) may answer this faster than searching files.` } };
       }],
     };
-    return { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), nudge] };
+    // Before Claude commits: what in the workspace's other repos uses the committed changes. Claude is told (so it
+    // can mention it) and so are you, in the conversation. Never blocks the commit.
+    const commitNote: HookCallbackMatcher = {
+      matcher: "Bash|PowerShell",
+      hooks: [async (input) => {
+        if (input.hook_event_name !== "PreToolUse" || !this.map || !this.ws.codeMap) return {};
+        const command = String((input.tool_input as { command?: unknown } | undefined)?.command ?? "");
+        if (!/\bgit\b[^\n]*\bcommit\b/.test(command)) return {};
+        try {
+          const hit = await commitImpact(this.ws, command, (input as { cwd?: string }).cwd || primaryRoot(this.ws).path);
+          if (!hit) return {};
+          this.send({ type: "impact_note", id: input.tool_use_id, note: hit.note });
+          return { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: hit.forClaude } };
+        } catch { return {}; }
+      }],
+    };
+    return { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), nudge, commitNote] };
   }
 
   private askPermission(toolName: string, input: Record<string, unknown>, suggestions?: PermissionUpdate[]): Promise<PermissionResult> {

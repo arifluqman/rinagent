@@ -53,6 +53,7 @@ export type Entry = { quiet?: boolean } & (
   | { kind: 'user'; text: string; images?: PromptImage[] }
   | { kind: 'text'; text: string; live?: boolean }
   | { kind: 'tool'; id: string; name: string; input: any; result?: string; isError?: boolean; open?: boolean; diff?: FileDiff }
+  | { kind: 'impact'; id: string; note: CommitNote }
   | { kind: 'permission'; id: string; toolName: string; input: any; answered?: 'allow' | 'deny'; always?: AlwaysOption[]; alwaysChosen?: AlwaysOption; shownAt?: number }
   | { kind: 'question'; id: string; questions: Question[]; answers?: Record<string, string> }
   | { kind: 'done'; isError: boolean; costUsd?: number; sessionCostUsd?: number; durationMs?: number; tokens?: TurnTokens }
@@ -283,6 +284,10 @@ export class AgentService {
   commit(message: string, files: FilePick): Observable<CommitResult[]> {
     return this.http.post<CommitResult[]>(this.wsUrl('/commit'), { message, files });
   }
+  /** What one repo's uncommitted changes touch, from the code map (uses the changes the panel just loaded). */
+  impact(alias: string): Observable<RepoImpact> {
+    return this.http.get<RepoImpact>(this.wsUrl(`/impact/${encodeURIComponent(alias)}`));
+  }
   draftMessage(files: FilePick): Observable<{ message: string; costUsd?: number }> {
     return this.http.post<{ message: string; costUsd?: number }>(this.wsUrl('/commit/draft'), { files });
   }
@@ -343,6 +348,16 @@ export function toolSummary(name: string, input: any): string {
 }
 
 /** Edit cards start open (so you see the diff); everything else starts closed. */
+// ---- impact check (server: impact.ts) ----
+export interface ImpactRef { id: string; name: string; repo: string | null; file: string | null; line: number | null }
+export interface ImpactUse { ref: ImpactRef; how: 'call' | 'http' | 'sends' | 'type'; detail?: string; also?: ImpactUse[]; alsoMore?: number }
+export type ImpactKind = 'removed' | 'signature' | 'body' | 'type';
+/** Before Claude commits: committed changes something in another repo uses (server: commitImpact). */
+export interface CommitNote { repo: string; items: { name: string; kind: ImpactKind; repos: string[]; places: string[] }[]; others: { label: string; changed: number; total: number }[] }
+export interface ImpactChange { ref: ImpactRef; kind: ImpactKind; uses: ImpactUse[]; more: number }
+export interface FileImpact { path: string; changes: ImpactChange[] }
+export interface RepoImpact { alias: string; builtAt: string | null; files: FileImpact[]; error?: string }
+
 export function isOpen(e: Extract<Entry, { kind: 'tool' }>): boolean {
   return e.open ?? !!e.diff;
 }

@@ -227,9 +227,60 @@ export function addApiEdges(graph: Graph, links: ApiLink[], single: boolean): nu
       // "calls", so graphify's own callers / callees / chain lookups follow it across the repos
       source: from.id, target: to.id, relation: "calls", confidence: "INFERRED", confidence_score: 0.8, weight: 1,
       context: `http ${call.verb === "*" ? endpoint.verb : call.verb} ${endpoint.route}`, source_file: call.file, source_location: `L${call.line}`,
+      target_location: `L${endpoint.line}`, // the route's own line: one MapEndpoints() registers many routes
       _origin: "rinagent",
     });
     added++;
+  }
+  return added;
+}
+
+/**
+ * CQRS / mediator links: a handler (a class implementing a `…Handler` interface, such as IRequestHandler<Query, Res>
+ * or IResultCommandHandler<Command>) runs when someone creates its Query, Command or Request and sends it. Nothing
+ * calls the handler directly, so without these links "who uses this handler?" finds nothing.
+ *
+ * graphify already records both halves: the code that creates the message (`calls` → the Query class) and the
+ * handler's generic argument (`references` → the same Query). This adds a "calls" edge from each creator to the
+ * handler's Handle method, context "sends <Feature>.Query". Returns how many were added.
+ */
+export function addCqrsEdges(graph: Graph): number {
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const out = new Map<string, Record<string, unknown>[]>(), inn = new Map<string, Record<string, unknown>[]>();
+  for (const l of graph.links) {
+    const s = String(l.source), t = String(l.target);
+    (out.get(s) ?? out.set(s, []).get(s)!).push(l);
+    (inn.get(t) ?? inn.set(t, []).get(t)!).push(l);
+  }
+  const label = (id: unknown) => byId.get(String(id))?.label ?? "";
+  const parentName = (id: string) => {
+    const p = (inn.get(id) ?? []).find((l) => l.relation === "contains" && (byId.get(String(l.source)) as { _callable_class?: boolean } | undefined)?._callable_class);
+    return p ? `${label(p.source)}.` : "";
+  };
+  let added = 0;
+  const seen = new Set<string>();
+  for (const h of graph.nodes) {
+    if (!(h as { _callable_class?: boolean })._callable_class) continue;
+    const hl = out.get(h.id) ?? [];
+    if (!hl.some((l) => l.relation === "implements" && /Handler$/.test(label(l.target)))) continue;
+    const handle = hl.find((l) => l.relation === "method" && /\.Handle(Async)?\(\)$/.test(label(l.target)));
+    if (!handle) continue;
+    const messages = hl.filter((l) => l.relation === "references" && l.context === "generic_arg" && /(Query|Command|Request)$/.test(label(l.target)));
+    for (const m of messages) {
+      const msgId = String(m.target);
+      for (const c of inn.get(msgId) ?? []) {
+        if (c.relation !== "calls" || !label(c.source).endsWith("()")) continue;
+        if ((out.get(h.id) ?? []).some((l) => l.relation === "method" && l.target === c.source)) continue; // the handler itself
+        const key = `${c.source}>${handle.target}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        graph.links.push({
+          source: c.source, target: handle.target, relation: "calls", confidence: "INFERRED", confidence_score: 0.8, weight: 1,
+          context: `sends ${parentName(msgId)}${label(msgId)}`, source_file: c.source_file, source_location: c.source_location, _origin: "rinagent",
+        });
+        added++;
+      }
+    }
   }
   return added;
 }
