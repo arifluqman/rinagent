@@ -257,7 +257,9 @@ export function useLocalLibraries(html: string) {
   return LOCAL_LIBS.reduce((h, [re, local]) => h.replace(re, local), html);
 }
 
-interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: { id: string; label?: string; source_file?: string; file_type?: string }[]; links: { source: string; target: string }[]; hyperedges?: unknown[] }
+interface MapNode { id: string; label?: string; source_file?: string; source_location?: string; file_type?: string; type?: string; repo?: string; _callable_class?: boolean }
+interface MapLink { source: string; target: string; relation?: string; context?: string; confidence?: string }
+interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: MapNode[]; links: MapLink[]; hyperedges?: unknown[] }
 const readMap = (wsId: string) => JSON.parse(readFileSync(mapFile(wsId), "utf8")) as MapGraph;
 
 /** Where things called `q` are: exact names first (Name, Name(), Class.Name(), file name), else names containing it. */
@@ -270,24 +272,86 @@ function findStarts(g: MapGraph, q: string) {
   return { starts: [], suggestions: near };
 }
 
-/** Everything within `depth` steps of the starting items (either direction), at most `cap` items. */
+/** What an item is, for drawing: a method, a class, a file, a namespace, something outside the code (a library), or other. */
+export type ItemKind = "method" | "class" | "file" | "namespace" | "outside" | "other";
+function kindOf(n: MapNode): ItemKind {
+  const label = n.label ?? "";
+  if (n.type === "external" || !n.source_file) return "outside";
+  if (n.type === "namespace") return "namespace";
+  if (label.endsWith("()")) return "method";
+  if (label === path.posix.basename(slash(n.source_file))) return "file";
+  if (n._callable_class) return "class";
+  return "other";
+}
+
+/**
+ * Everything within `depth` steps of the starting items (either direction), at most `cap` items.
+ * Busy hubs (libraries like Injectable, namespaces, anything with hundreds of links) are drawn but not walked
+ * through: two steps from one service would otherwise reach every service that shares a decorator.
+ */
 function around(g: MapGraph, starts: string[], depth: number, cap = 300): MapGraph {
   const adj = new Map<string, string[]>();
   for (const l of g.links) {
     (adj.get(l.source) ?? adj.set(l.source, []).get(l.source)!).push(l.target);
     (adj.get(l.target) ?? adj.set(l.target, []).get(l.target)!).push(l.source);
   }
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const isHub = (id: string) => {
+    const n = byId.get(id);
+    return !n || ["outside", "namespace"].includes(kindOf(n)) || (adj.get(id)?.length ?? 0) > 150;
+  };
   const keep = new Set(starts);
   let frontier = [...starts];
   for (let d = 0; d < depth && frontier.length && keep.size < cap; d++) {
     const next: string[] = [];
-    for (const id of frontier) for (const nb of adj.get(id) ?? []) {
-      if (keep.size >= cap) break;
-      if (!keep.has(nb)) { keep.add(nb); next.push(nb); }
+    for (const id of frontier) {
+      if (d > 0 && isHub(id)) continue;
+      for (const nb of adj.get(id) ?? []) {
+        if (keep.size >= cap) break;
+        if (!keep.has(nb)) { keep.add(nb); next.push(nb); }
+      }
     }
     frontier = next;
   }
   return { ...g, nodes: g.nodes.filter((n) => keep.has(n.id)), links: g.links.filter((l) => keep.has(l.source) && keep.has(l.target)), hyperedges: [] };
+}
+
+export interface AroundItem { id: string; label: string; kind: ItemKind; repo: string | null; file: string | null; line: number | null; start: boolean }
+export interface AroundLink { from: string; to: string; relation: string; http?: string }
+export interface AroundData { query: string; depth: number; items: AroundItem[]; links: AroundLink[]; capped: boolean; repos: { alias: string; label: string }[] }
+
+/** The piece of the map around the things called `q`, as data for RinAgent's own view. */
+export function aroundData(ws: Workspace, q: string, depth = 2): AroundData {
+  if (!existsSync(mapFile(ws.id))) throw new ViewError("There's no map yet: build it first.");
+  if (!q.trim()) throw new ViewError("Type the name of a class, method or file.");
+  const d = Math.min(3, Math.max(1, Math.round(depth) || 2));
+  const g = readMap(ws.id);
+  const { starts, suggestions } = findStarts(g, q);
+  if (!starts.length) throw new ViewError(`Nothing called "${q}" in the map.`, suggestions);
+  const cap = 250;
+  const sub = around(g, starts.map((n) => n.id), d, cap);
+  const startIds = new Set(starts.map((n) => n.id));
+  const single = ws.roots.length === 1 ? ws.roots[0].alias : null;
+  // Links twice over (A→B as "calls" and as "references") would draw twice: keep the most telling one.
+  const rank: Record<string, number> = { calls: 0, inherits: 1, references: 2, imports_from: 3, imports: 3, method: 4, contains: 5 };
+  const best = new Map<string, AroundLink>();
+  for (const l of sub.links) {
+    if (l.source === l.target) continue;
+    const key = `${l.source}>${l.target}`;
+    const rel = l.relation ?? "references";
+    const http = rel === "calls" && l.context?.startsWith("http ") ? l.context.slice(5) : undefined;
+    const prev = best.get(key);
+    if (!prev || (rank[rel] ?? 9) < (rank[prev.relation] ?? 9) || http) best.set(key, { from: l.source, to: l.target, relation: rel, ...(http ? { http } : {}) });
+  }
+  return {
+    query: q.trim(), depth: d, capped: sub.nodes.length >= cap,
+    repos: ws.roots.map((r) => ({ alias: r.alias, label: r.label })),
+    items: sub.nodes.map((n) => ({
+      id: n.id, label: n.label ?? n.id, kind: kindOf(n), repo: n.repo ?? single,
+      file: n.source_file || null, line: Number(/^L(\d+)/.exec(n.source_location ?? "")?.[1]) || null, start: startIds.has(n.id),
+    })),
+    links: [...best.values()],
+  };
 }
 
 export class ViewError extends Error {
@@ -400,4 +464,78 @@ export function isFileSearch(toolName: string, input: Record<string, unknown>): 
   if (toolName !== "Bash" && toolName !== "PowerShell") return false;
   const cmd = String(input.command ?? "");
   return SEARCH_BASH.test(cmd) && !/graphify/i.test(cmd);
+}
+
+// ---------- dressing graphify's pages in RinAgent's theme ----------
+
+/** `a` blended over `b` (both "#rrggbb"), `amount` of a. */
+function mix(a: string, b: string, amount: number): string {
+  const p = (h: string) => { const s = h.replace("#", ""); const f = s.length === 3 ? s.split("").map((x) => x + x).join("") : s.slice(0, 6); return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); };
+  const [x, y] = [p(a), p(b)];
+  return "#" + x.map((v, i) => Math.round(v * amount + y[i] * (1 - amount)).toString(16).padStart(2, "0")).join("");
+}
+
+export interface PageTheme { bg: string; panel: string; panel2: string; border: string; text: string; muted: string; heading: string; accent: string; yellow: string; green: string; red: string; font: string; mono: string; repos: Record<string, string> }
+
+/** The page's colours and fonts, from the ?theme= the page sent (anything that isn't a plain colour or font name is dropped). */
+export function parsePageTheme(raw: unknown): PageTheme | null {
+  let t: Record<string, unknown>;
+  try { t = JSON.parse(String(raw ?? "")); } catch { return null; }
+  if (!t || typeof t !== "object") return null;
+  const hex = (v: unknown) => (typeof v === "string" && /^#[\da-f]{3,8}$/i.test(v.trim()) ? v.trim() : null);
+  const font = (v: unknown, fb: string) => (typeof v === "string" && /^[\w\s,.'"-]{1,200}$/.test(v) ? v : fb);
+  const keys = ["bg", "panel", "panel2", "border", "text", "muted", "heading", "accent", "yellow", "green", "red"] as const;
+  const out: Partial<PageTheme> = {};
+  for (const k of keys) { const v = hex(t[k]); if (!v) return null; out[k] = v; }
+  const repos: Record<string, string> = {};
+  if (t.repos && typeof t.repos === "object") for (const [k, v] of Object.entries(t.repos as Record<string, unknown>)) { const h = hex(v); if (h && /^[\w.-]{1,40}$/.test(k)) repos[k] = h; }
+  return { ...(out as PageTheme), font: font(t.font, "Segoe UI, system-ui, sans-serif"), mono: font(t.mono, "Consolas, monospace"), repos };
+}
+
+/** Restyles one of graphify's pages in the theme: its colours, fonts, and each folder in its chip colour. */
+export function themePage(html: string, kind: ViewKind, t: PageTheme): string {
+  const head = (css: string, js = "") => html.replace(/<\/head>/i, `<style id="rinagent-theme">${css}</style>${js ? `<script>${js}</script>` : ""}</head>`);
+  const base = `body{font-family:${t.font}!important}::selection{background:${t.accent}55}`;
+  if (kind === "graph" || kind === "around") {
+    html = head(`:root,[data-theme="light"]{--bg:${t.bg};--panel:${t.panel};--border:${t.border};--input-border:${t.border};--text:${t.text};--text-2:${t.muted};--text-3:${t.text};--muted:${t.muted};--count:${t.muted};--neighbor-border:${t.border};--node-label:${t.heading}}
+${base}#search:focus{border-color:${t.accent}!important}#theme-wrap{display:none!important}#graph{background:radial-gradient(circle at 50% 45%,${t.accent}12,transparent 60%),${t.bg}}`);
+    // Dots in their folder's colour (ids start with "<alias>::" on a merged map), lines in the theme's.
+    const js = `(function(){var R=${JSON.stringify(t.repos)},A=${JSON.stringify(t.accent)},T=${JSON.stringify(t.text)},M=${JSON.stringify(t.muted)},H=${JSON.stringify(t.heading)},F=${JSON.stringify(t.font)};
+function go(){if(typeof nodesDS==='undefined'||typeof edgesDS==='undefined')return;
+nodesDS.update(nodesDS.get().map(function(n){var r=String(n.id).split('::')[0];var c=R[r]||(Object.keys(R).length===1?R[Object.keys(R)[0]]:A);
+return{id:n.id,color:{background:c,border:c,highlight:{background:c,border:A},hover:{background:c,border:H}},font:{color:H,face:F,strokeWidth:3,strokeColor:${JSON.stringify(t.bg)}}}}));
+edgesDS.update(edgesDS.get().map(function(e){var http=/^http /.test(e.title||e.label||'');return{id:e.id,color:{color:http?A:M,highlight:A,hover:T,opacity:http?1:.55},dashes:http?[6,4]:e.dashes}}));}
+if(document.readyState!=='loading')setTimeout(go,0);else document.addEventListener('DOMContentLoaded',function(){setTimeout(go,0)});})();`;
+    return html.replace(/<\/body>/i, `<script>${js}</script></body>`);
+  }
+  if (kind === "flow") {
+    html = head(`:root{--bg:${t.bg};--surface:${t.panel};--border:${t.border};--text:${t.text};--muted:${t.muted};--accent:${t.accent};--warn:${t.yellow};--err:${t.red};--ok:${t.green}}
+${base}h1{background:linear-gradient(135deg,${t.heading},${t.accent})!important;-webkit-background-clip:text!important}.mermaid-toolbar{background:${t.panel}ee!important}
+code,pre,.mono{font-family:${t.mono}!important}table{border-color:${t.border}!important}th{background:${t.panel}!important;color:${t.heading}!important}td{border-color:${t.border}!important}`);
+    // Mermaid draws with its own colours: give it the theme's.
+    const vars: Record<string, string> = { primaryColor: t.panel, primaryTextColor: t.text, primaryBorderColor: t.accent, secondaryColor: t.bg, tertiaryColor: t.border, lineColor: t.muted, textColor: t.text };
+    for (const [k, v] of Object.entries(vars)) html = html.replace(new RegExp(`(${k}\\s*:\\s*)'#[\\da-fA-F]{3,8}'`), `$1'${v}'`);
+    // The diagrams' own box styles (module, class, API…): theme colours that keep their meaning, as tints of the page.
+    const tint = (c: string) => mix(c, t.bg, 0.2);
+    const box: Record<string, [string, string]> = {
+      module: [t.panel2, t.accent], function: [t.bg, t.muted], klass: [tint(t.green), t.green], api: [tint(t.accent), t.accent],
+      entry: [tint(t.yellow), t.yellow], async: [tint(t.muted), t.muted], ui: [tint(t.accent), t.accent], concept: [t.bg, t.border], test: [t.panel, t.border],
+    };
+    html = html.replace(/classDef (\w+) fill:#[\da-fA-F]{3,8},stroke:#[\da-fA-F]{3,8},color:#[\da-fA-F]{3,8}/g, (m, name: string) => {
+      const b = box[name];
+      return b ? `classDef ${name} fill:${b[0]},stroke:${b[1]},color:${t.heading}` : m;
+    });
+    return html.replace(/(themeVariables\s*:\s*\{)/, `$1 fontFamily: ${JSON.stringify(t.font)},`);
+  }
+  // tree
+  const pal = Object.fromEntries(Object.entries(t.repos).map(([k, c]) => [k, [c, c, `${c}88`]]));
+  html = head(`body{background:${t.bg}!important;color:${t.text}!important}h1{color:${t.heading}!important;font-weight:650!important}
+${base}button{background:${t.panel}!important;color:${t.heading}!important;border:1px solid ${t.border}!important;box-shadow:none!important}button:hover{border-color:${t.accent}!important}
+#tree-container{background:${t.panel}!important;border-color:${t.border}!important;box-shadow:none!important}svg{background:${t.panel}!important}
+.node text{stroke:${t.panel}!important;font-family:${t.font}!important}.link{stroke-opacity:.55!important}`,
+    `window.__RIN_REPOS=${JSON.stringify(pal)};`);
+  return html
+    .replace(/const pal = PALETTE\[i % PALETTE\.length\];/, "const pal = (window.__RIN_REPOS && window.__RIN_REPOS[c.name]) || PALETTE[i % PALETTE.length];")
+    .replace(/(textPartColors\s*=\s*\{\s*name:\s*)'#[\da-fA-F]{3,8}'(,\s*count:\s*)'#[\da-fA-F]{3,8}'/, `$1'${t.text}'$2'${t.accent}'`)
+    .replace(/"Root": \{ fill: "#4A4A4A", stroke: "#333333", collapsedFill: "#6C757D" \}/, `"Root": { fill: "${t.accent}", stroke: "${t.accent}", collapsedFill: "${t.muted}" }`);
 }

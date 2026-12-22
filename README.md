@@ -53,8 +53,10 @@ descriptions and lines are original, and member names are used only to say which
   next to the config, merged, plus RinAgent's own frontend→backend links (Angular `HttpClient`/Kendo URLs matched to
   ASP.NET attribute routes, added as `calls` edges; `server/src/apilinks.ts`). Claude gets a short note and a once-per-reply
   nudge (PreToolUse hook) before searches; read-only lookups on that map are approved automatically. Updates only on
-  click. Views (around a name, whole map, call flow, folder tree) are graphify's pages, served by RinAgent with the
-  drawing libraries from `web/public/vendor/` instead of CDNs. See `server/src/codemap.ts`.
+  click. "Draw around it" is RinAgent's own view (`web/src/app/map-view.component.ts`, vis-network, theme and folder
+  colours, data from `GET …/codemap/around`); the whole map, call flow and folder tree are graphify's pages, restyled to
+  the theme (`themePage`) and served with the drawing libraries from `web/public/vendor/` instead of CDNs.
+  See `server/src/codemap.ts`.
 - **Commit and commit history.** The Changes panel commits ticked files in each repo with one message
   (`git commit --only` with the paths, so other staged work stays out; new files are added first and un-added if a hook
   rejects the commit). *Draft with Claude* is a one-off `query()` on `haiku` with no tools, no settings and
@@ -256,6 +258,7 @@ web/src/app/
   tab-status.ts                 window title, favicon, taskbar status and per-tab notifications
   panels.component.ts           Changes (with the commit box) / History / Help drawers
   codemap.component.ts          Code map panel; codemap.service.ts keeps maps and builds in progress
+  map-view.component.ts         "Draw around it": the map around a name, drawn in the theme
   workspace-editor.component.ts create/edit workspace, finish task
   folder-picker.component.ts    folder browser dialog
   task-dialog.component.ts      new task dialog

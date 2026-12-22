@@ -271,6 +271,15 @@ export class MentionInputComponent {
 
   focus() { this.box.nativeElement.focus(); }
 
+  /** Puts text in the box (replacing what's there) and focuses it, cursor at the end, ready to edit or send. */
+  prefill(text: string) {
+    this.setText(text);
+    this.autosize();
+    const el = this.box.nativeElement;
+    el.focus();
+    el.setSelectionRange(text.length, text.length);
+  }
+
   private autosize() {
     const el = this.box.nativeElement;
     el.style.height = 'auto';

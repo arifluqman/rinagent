@@ -436,17 +436,32 @@ one-line reminder (once per reply) when it goes to search files. Its lookups (`g
 `callees`, `chain`…) run **without an approval card**, because they only read the map; anything else still asks.
 You'll see them as ordinary terminal steps.
 
-**See the map.** Under *See the map* in the panel, each view opens in its own browser tab:
+**See the map.** Under *See the map* in the panel:
+
+**Draw around it** opens RinAgent's own map view over the window. Type a class, method or file (e.g. `ClaimsService`) and
+pick how far around it to draw (1–3 steps). It works on any size of map, and it's drawn in your theme:
+
+- Each item is in its folder's chip colour (Frontend, Backend…). Classes are labelled boxes, methods are dots, files are
+  dashed boxes, and things outside your code (libraries, framework types like `Injectable`) are small hollow circles.
+  What you asked about glows in the theme's accent colour.
+- **Frontend → backend HTTP calls** are dashed accent lines labelled with the route (`GET /api/claims/{id}/status`);
+  ordinary calls are arrows; "belongs to" lines are faint.
+- **Hover** an item to light up its neighbours. **Click** it for a card: its file and line, how many calls go in and
+  out (and how many over HTTP), **Open** (in your editor, at that line), **Draw around this**, and **Ask Claude**, which
+  puts a question about it in the message box for you to edit and send. **Double-click** draws around it straight away.
+- **Scroll** to zoom, **drag** to move things around. The list button shows the same items as a list, by folder;
+  **Esc** closes the view. If a name isn't found, it suggests close matches.
+
+The other three open in a browser tab, restyled in your theme's colours (folders in their chip colours):
 
 | View | What you see |
 |---|---|
-| **Draw around it** | Type a class, method or file (e.g. `ClaimsService`) and pick 1–3 steps: what it calls, what calls it, and their neighbours, as a graph you can drag and zoom. Works on any size of map. If the name isn't found, the page suggests close matches. |
 | **Whole map** | Everything as one graph. Only for maps up to 5,000 items; bigger ones are too much to draw at once, so draw around something instead. |
 | **Call flow** | Diagrams of how calls flow through the code, section by section, with tables of who calls what. |
 | **Folders and files** | The folders and files as a tree you can fold and unfold, with each file's classes and methods. |
 
-The first time a view is drawn takes a moment (a few seconds on big maps); after that it opens straight away until the
-next update. The pages work offline: RinAgent serves the drawing libraries itself.
+The first time one of these is drawn takes a moment (a few seconds on big maps); after that it opens straight away until
+the next update. Everything works offline: RinAgent serves the drawing libraries itself.
 
 **Turn off** stops Claude using the map (the files stay); **Delete the map files** removes them.
 

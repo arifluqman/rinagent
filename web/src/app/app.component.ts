@@ -12,6 +12,7 @@ import { ChangesPanelComponent, HelpPanelComponent, HistoryPanelComponent } from
 import { MentionInputComponent } from './mention-input.component';
 import { IconComponent, toolIcon } from './icon.component';
 import { CodeMapPanelComponent } from './codemap.component';
+import { MapViewComponent } from './map-view.component';
 import { CodeMapService } from './codemap.service';
 import { when } from './commits.component';
 import type { IconName } from './icons';
@@ -33,7 +34,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -471,9 +472,15 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @case ('changes') { <app-changes-panel (closed)="panel.set(null)" /> }
       @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
       @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
+      @default {}
+    }
+    @if (mapView(); as mv) {
+      <app-map-view [wsId]="workspaceId()" [query]="mv.q" [startDepth]="mv.depth" (closed)="mapView.set(null)" (ask)="askFromMap($event)" />
+    }
+    @switch (panel()) {
       @case ('codemap') {
         <app-codemap-panel [wsId]="workspaceId()" [name]="tabName(workspaceId())" [enabled]="!!wsOf(workspaceId())?.codeMap"
-          (closed)="panel.set(null)" (changed)="refreshList()" />
+          (closed)="panel.set(null)" (changed)="refreshList()" (around)="panel.set(null); mapView.set($event)" />
       }
     }
     @if (creatingTask() && current()) {
@@ -902,6 +909,14 @@ export class AppComponent {
   serverProblem = signal('');
   panel = signal<'changes' | 'history' | 'help' | 'codemap' | null>(null);
   codemap = inject(CodeMapService);
+  /** RinAgent's own map view ("Draw around it"), open over the window. */
+  mapView = signal<{ q: string; depth: number } | null>(null);
+  @ViewChild('input') private composer?: MentionInputComponent;
+  /** "Ask Claude" in the map view: close it and put the question in the message box. */
+  askFromMap(text: string) {
+    this.mapView.set(null);
+    setTimeout(() => this.composer?.prefill(text));
+  }
   /** The active workspace's code map, for the chip under the tabs (null: map turned off). */
   mapChip = computed(() => {
     const id = this.workspaceId();

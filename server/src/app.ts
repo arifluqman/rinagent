@@ -10,7 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import { buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, setMapsRoot, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
+import { aroundData, buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, parsePageTheme, setMapsRoot, themePage, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
 import { repoChanges, workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
@@ -206,6 +206,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     catch (err) { line({ error: err instanceof Error ? err.message : String(err) }); }
     res.end();
   });
+  // The piece of the map around a name, as data for RinAgent's own view (?q=Name&depth=2).
+  app.get("/api/workspaces/:id/codemap/around", (req, res) => {
+    const ws = getWs(req.params.id);
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json(aroundData(ws, String(req.query.q ?? ""), Number(req.query.depth ?? 2))); }
+    catch (err) { res.status(404).json({ error: err instanceof Error ? err.message : String(err), suggestions: err instanceof ViewError ? err.suggestions : [] }); }
+  });
+
   // A view of the map, as a page (?q=Name&depth=2 for "around"). Errors come back as a small page too,
   // with "did you mean" links, since this opens in its own browser tab.
   app.get("/api/workspaces/:id/codemap/view/:kind", async (req, res) => {
@@ -218,7 +226,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       res.setHeader("Cache-Control", "no-store");
       const what = { graph: "whole map", flow: "call flow", tree: "folders and files", around: `around ${q.trim()}` }[kind];
       const title = `Code map · ${ws.name} · ${what}`.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-      res.type("html").send(useLocalLibraries(readFileSync(file, "utf8")).replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`));
+      let html = useLocalLibraries(readFileSync(file, "utf8")).replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`);
+      // graphify titles the call flow after the map's folder name: use the workspace's name instead
+      if (kind === "flow") html = html.replace(/<h1>[^<—]*—/, `<h1>${title.split(" · ")[1]} —`);
+      const look = parsePageTheme(req.query.theme);
+      if (look) html = themePage(html, kind, look);
+      res.type("html").send(html);
     } catch (err) {
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
       const msg = err instanceof Error ? err.message : String(err);

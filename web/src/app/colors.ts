@@ -18,6 +18,12 @@ export const COLOR_EMOJI: Record<ColorName, string> = {
 /** Automatic chip colours when a folder has none set: fe and be keep the theme's own, others take syntax colours. */
 const AUTO = ['var(--syn-type)', 'var(--syn-string)', 'var(--syn-keyword)', 'var(--syn-function)', 'var(--syn-number)'];
 
+/** A colour as the browser draws it: resolves "var(--fe)" to its value (canvas drawing and other pages need real colours). */
+export function resolveColor(c: string): string {
+  const m = /^var\((--[\w-]+)\)$/.exec(c.trim());
+  return m ? getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() || c : c;
+}
+
 export function rootColor(root: { alias: string; color?: ColorName | null }, index = 0): string {
   if (root.color && COLOR_HEX[root.color]) return COLOR_HEX[root.color];
   if (root.alias === 'fe') return 'var(--fe)';

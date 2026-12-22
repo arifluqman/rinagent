@@ -5,6 +5,8 @@ import { when } from './commits.component';
 import { IconComponent } from './icon.component';
 import { LoadingComponent } from './loading.component';
 import { DrawerComponent } from './panels.component';
+import { ThemeService } from './theme.service';
+import { resolveColor } from './colors';
 
 /** The Code map panel: setting up graphify, building and updating the active workspace's map, turning it off. */
 @Component({
@@ -103,7 +105,7 @@ import { DrawerComponent } from './panels.component';
                 </select>
                 <button class="primary" type="submit" [disabled]="!q().trim()"><app-icon name="search" /> Draw around it</button>
               </form>
-              <p class="muted small">What it calls, what calls it, and their neighbours, as a graph you can drag and zoom. Works on any size of map.</p>
+              <p class="muted small">What it calls, what calls it, and their neighbours, drawn here in your theme's colours. Works on any size of map.</p>
               <div class="acts">
                 @if (tooBig()) {
                   <button disabled [title]="'This map has ' + items().toLocaleString() + ' items, too many to draw at once: draw around something instead'"><app-icon name="map" /> Whole map</button>
@@ -113,7 +115,7 @@ import { DrawerComponent } from './panels.component';
                 <a class="btn" [href]="viewUrl('flow')" target="_blank" rel="noopener" title="Diagrams of how calls flow through the code, section by section"><app-icon name="arrow-right-left" /> Call flow</a>
                 <a class="btn" [href]="viewUrl('tree')" target="_blank" rel="noopener" title="Folders and files as a tree you can fold, with each file's classes and methods"><app-icon name="folder" /> Folders and files</a>
               </div>
-              <p class="muted small">Each opens in its own browser tab. The first time takes a moment to draw.</p>
+              <p class="muted small">These open in a browser tab, in your theme's colours. The first time takes a moment to draw.</p>
             } @else {
               <h4>No map yet</h4>
               <p class="muted">Building reads every code file in {{ folderNames() }} once. It takes a few seconds for small repos and a few minutes for very large ones.</p>
@@ -161,6 +163,7 @@ import { DrawerComponent } from './panels.component';
 export class CodeMapPanelComponent implements OnInit {
   agent = inject(AgentService);
   svc = inject(CodeMapService);
+  theme = inject(ThemeService);
   /** The workspace: its id, name and whether the map is on. */
   @Input({ required: true }) wsId = '';
   @Input() name = '';
@@ -168,6 +171,8 @@ export class CodeMapPanelComponent implements OnInit {
   @Output() closed = new EventEmitter<void>();
   /** The map was turned on or off (the page reloads its workspace list). */
   @Output() changed = new EventEmitter<boolean>();
+  /** "Draw around it": RinAgent's own view, in the window. */
+  @Output() around = new EventEmitter<{ q: string; depth: number }>();
 
   saving = signal(false);
   error = signal('');
@@ -180,12 +185,24 @@ export class CodeMapPanelComponent implements OnInit {
   /** Items in the map (the whole-map view only draws up to 5,000). */
   items = computed(() => (this.status()?.meta?.repos ?? []).reduce((n, r) => n + (r.nodes ?? 0), 0));
   tooBig = computed(() => this.items() > 5000);
+  /** The page's colours, fonts and folder colours, so graphify's pages are drawn in the theme. */
+  private look = computed(() => {
+    const c = this.theme.current().colors;
+    const css = getComputedStyle(document.documentElement);
+    const font = (v: string, fb: string) => css.getPropertyValue(v).trim() || fb;
+    return JSON.stringify({
+      bg: c.bg, panel: c.panel, panel2: c.panel2, border: c.border, text: c.text, muted: c.muted, heading: c.heading,
+      accent: c.accent, yellow: c.yellow, green: c.green, red: c.red,
+      font: font('--ui', 'Segoe UI, sans-serif'), mono: font('--mono', 'Consolas, monospace'),
+      repos: Object.fromEntries(Object.entries(this.agent.aliasColors()).map(([k, v]) => [k, resolveColor(v)])),
+    });
+  });
   viewUrl(kind: 'graph' | 'flow' | 'tree' | 'around', q = '', depth = 2) {
-    const base = `/api/workspaces/${encodeURIComponent(this.wsId)}/codemap/view/${kind}`;
-    return kind === 'around' ? `${base}?q=${encodeURIComponent(q)}&depth=${depth}` : base;
+    const base = `/api/workspaces/${encodeURIComponent(this.wsId)}/codemap/view/${kind}?theme=${encodeURIComponent(this.look())}`;
+    return kind === 'around' ? `${base}&q=${encodeURIComponent(q)}&depth=${depth}` : base;
   }
   openAround() {
-    if (this.q().trim()) window.open(this.viewUrl('around', this.q().trim(), this.depth()), '_blank', 'noopener');
+    if (this.q().trim()) this.around.emit({ q: this.q().trim(), depth: this.depth() });
   }
 
   ngOnInit() {
