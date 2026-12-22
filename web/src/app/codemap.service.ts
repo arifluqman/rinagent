@@ -3,9 +3,10 @@ import { AgentService } from './agent.service';
 
 export interface Installer { id: 'uv' | 'pipx' | 'pip'; label: string; command: string[] }
 export interface ToolInfo { installed: boolean; path?: string; version?: string; installers: Installer[]; note?: string }
-export interface RepoMapInfo { alias: string; label: string; commit: string | null; files: number | null; nodes: number | null; error?: string }
-export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; apiCalls: number; apiEndpoints: number }
-export interface MapStatus { enabled: boolean; exists: boolean; building: boolean; meta?: MapMeta; changedSince?: string[]; graph?: string }
+export interface RepoMapInfo { alias: string; label: string; commit: string | null; files: number | null; nodes: number | null; seconds?: number; error?: string }
+export interface HeavyFolder { alias: string; label: string; folder: string; items: number; files: number; share: number }
+export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; apiCalls: number; apiEndpoints: number; heavy?: HeavyFolder[] }
+export interface MapStatus { enabled: boolean; exists: boolean; building: boolean; meta?: MapMeta; changedSince?: string[]; graph?: string; skip: string[] }
 /** A build in progress: what it's doing, a real file count when graphify gives one, and its last output lines. */
 export interface BuildState { text: string; files?: number; since: number; log: string[]; error?: string }
 
@@ -97,6 +98,22 @@ export class CodeMapService {
   }
 
   clearBuildError(wsId: string) { this.builds.update((b) => { const n = { ...b }; delete n[wsId]; return n; }); }
+
+  /** Stops a build in progress (graphify keeps what it finished). */
+  async stop(wsId: string) {
+    await fetch(`/api/workspaces/${encodeURIComponent(wsId)}/codemap/stop`, { method: 'POST' });
+  }
+
+  /** Saves what's left out of the map (used from the next build). */
+  async saveSkip(wsId: string, patterns: string[]) {
+    const r = await fetch(`/api/workspaces/${encodeURIComponent(wsId)}/codemap/skip`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patterns }),
+    });
+    const body = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(body?.error ?? 'Could not save.');
+    this.status.update((s) => (s[wsId] ? { ...s, [wsId]: { ...s[wsId], skip: body.skip } } : s));
+    return body.skip as string[];
+  }
 
   async deleteMap(wsId: string) {
     const r = await fetch(`/api/workspaces/${encodeURIComponent(wsId)}/codemap`, { method: 'DELETE' });

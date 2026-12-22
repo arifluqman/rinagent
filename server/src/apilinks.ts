@@ -13,7 +13,11 @@ const run = promisify(execFile);
 const MAX_BYTES = 1_000_000;
 
 export interface ApiCall { repo: string; file: string; line: number; verb: string; url: string; segs: string[] }
-export interface ApiEndpoint { repo: string; file: string; line: number; verb: string; route: string; segs: string[]; action: string; controller: string }
+export interface ApiEndpoint {
+  repo: string; file: string; line: number; verb: string; route: string; segs: string[]; action: string; controller: string;
+  /** A Minimal API route (app.MapGet(…) inside a method): the line is inside the method that registers it. */
+  minimal?: boolean;
+}
 export interface ApiLink { call: ApiCall; endpoint: ApiEndpoint }
 
 /** Route or URL → lower-case segments, with every parameter as "{}" and a leading "api" dropped. */
@@ -117,6 +121,33 @@ export function scanEndpoints(repo: string, file: string, text: string): ApiEndp
   return out;
 }
 
+// Minimal APIs: app.MapGet("api/claims/{id}", …), group = app.MapGroup("api/claims"); group.MapPost("", …),
+// app.MapGroup("api/claims").MapGet("{id}", …). Groups made in another file (passed in as a parameter) aren't known here.
+const MAP_GROUP = /(?:\b(?:var|RouteGroupBuilder)\s+)?(\w+)\s*=\s*(\w+)((?:\s*\.\s*MapGroup\(\s*@?"[^"]*"\s*\))+)/g;
+const MAP_CALL = /(\w+)((?:\s*\.\s*MapGroup\(\s*@?"[^"]*"\s*\))*)\s*\.\s*Map(Get|Post|Put|Patch|Delete)\s*(?:<[^>()]*>)?\(\s*@?"([^"]*)"/g;
+const groupPath = (chain: string) => [...chain.matchAll(/MapGroup\(\s*@?"([^"]*)"/g)].map((m) => m[1]).filter(Boolean).join("/");
+const joinRoute = (...parts: string[]) => parts.map((p) => p.replace(/^~?\/+|\/+$/g, "")).filter(Boolean).join("/");
+
+export function scanMinimalEndpoints(repo: string, file: string, text: string): ApiEndpoint[] {
+  if (!/\.Map(Get|Post|Put|Patch|Delete)\s*(<[^>()]*>)?\(/.test(text)) return [];
+  const lineAt = (i: number) => text.slice(0, i).split("\n").length;
+  // The method each line is in (for the link's target, and the class name for the label).
+  const methods = [...text.matchAll(/\b(?:public|private|internal|protected)\s+(?:static\s+|async\s+|override\s+|virtual\s+)*[\w<>\[\],.? ]+\s+(\w+)\s*\(/g)].map((m) => ({ name: m[1], line: lineAt(m.index!) }));
+  const cls = /\bclass\s+(\w+)/.exec(text)?.[1] ?? path.basename(file, ".cs");
+  const groups = new Map<string, string>();
+  for (const m of text.matchAll(MAP_GROUP)) groups.set(m[1], joinRoute(groups.get(m[2]) ?? "", groupPath(m[3])));
+  const out: ApiEndpoint[] = [];
+  for (const m of text.matchAll(MAP_CALL)) {
+    const route = joinRoute(groups.get(m[1]) ?? "", groupPath(m[2]), m[4]);
+    const segs = segments(route);
+    if (!segs.length) continue;
+    const line = lineAt(m.index!);
+    const inMethod = methods.filter((x) => x.line <= line).pop();
+    out.push({ repo, file, line, verb: m[3].toUpperCase(), route: "/" + route, segs, action: inMethod?.name ?? "", controller: cls, minimal: true });
+  }
+  return out;
+}
+
 const segMatch = (a: string[], b: string[]) => a.length === b.length && a.every((s, i) => s === b[i] || s === "{}" || b[i] === "{}");
 /** How well a call fits an endpoint: exact segments beat parameters. 0 = no match. */
 function score(c: ApiCall, e: ApiEndpoint) {
@@ -139,7 +170,12 @@ export async function findApiLinks(roots: WorkspaceRoot[]): Promise<{ calls: Api
   const calls: ApiCall[] = [], endpoints: ApiEndpoint[] = [];
   for (const r of roots) {
     for (const f of await listFiles(r, ["ts", "js"])) { const t = read(path.join(r.path, f)); if (t && /\.(get|post|put|patch|delete)\s*[<(]|\burl\s*:/.test(t)) calls.push(...scanCalls(r.alias, f, t)); }
-    for (const f of await listFiles(r, ["cs"])) { const t = read(path.join(r.path, f)); if (t && /\[(Http\w+|Route|RoutePrefix)\b/.test(t)) endpoints.push(...scanEndpoints(r.alias, f, t)); }
+    for (const f of await listFiles(r, ["cs"])) {
+      const t = read(path.join(r.path, f));
+      if (!t) continue;
+      if (/\[(Http\w+|Route|RoutePrefix)\b/.test(t)) endpoints.push(...scanEndpoints(r.alias, f, t));
+      endpoints.push(...scanMinimalEndpoints(r.alias, f, t));
+    }
   }
   const links: ApiLink[] = [];
   for (const c of calls) {
@@ -176,10 +212,13 @@ export function addApiEdges(graph: Graph, links: ApiLink[], single: boolean): nu
   for (const { call, endpoint } of links) {
     // the caller: the nearest method starting at or above the call
     const from = methods(call.repo, call.file).filter((n) => lineOf(n) <= call.line).sort((a, b) => lineOf(b) - lineOf(a))[0];
-    // the action: the method with that name, else the first one after the attribute
+    // the action: the method with that name, else the first one after the attribute;
+    // for a Minimal API route, the method it's registered in (MapEndpoints() and the like)
     const inFile = methods(endpoint.repo, endpoint.file);
-    const to = inFile.find((n) => (n.label ?? "").endsWith(`.${endpoint.action}()`) && lineOf(n) >= endpoint.line)
-      ?? inFile.filter((n) => lineOf(n) >= endpoint.line).sort((a, b) => lineOf(a) - lineOf(b))[0];
+    const to = endpoint.minimal
+      ? inFile.filter((n) => lineOf(n) <= endpoint.line).sort((a, b) => lineOf(b) - lineOf(a))[0]
+      : inFile.find((n) => (n.label ?? "").endsWith(`.${endpoint.action}()`) && lineOf(n) >= endpoint.line)
+        ?? inFile.filter((n) => lineOf(n) >= endpoint.line).sort((a, b) => lineOf(a) - lineOf(b))[0];
     if (!from || !to) continue;
     const key = `${from.id}>${to.id}`;
     if (seen.has(key)) continue;

@@ -10,7 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import { aroundData, buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, parsePageTheme, setMapsRoot, themePage, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
+import { aroundData, buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, parsePageTheme, saveSkip, setMapsRoot, stopBuild, themePage, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
 import { repoChanges, workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
@@ -206,6 +206,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     catch (err) { line({ error: err instanceof Error ? err.message : String(err) }); }
     res.end();
   });
+  // Stop a running build.
+  app.post("/api/workspaces/:id/codemap/stop", (req, res) => res.json({ stopped: stopBuild(req.params.id) }));
+  // What's left out of the map: { patterns: [...] } (.gitignore style). Used from the next build.
+  app.put("/api/workspaces/:id/codemap/skip", (req, res) => {
+    if (!getWs(req.params.id)) return void res.status(404).json({ error: "unknown workspace" });
+    try { res.json({ skip: saveSkip(req.params.id, req.body?.patterns) }); } catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+
   // The piece of the map around a name, as data for RinAgent's own view (?q=Name&depth=2).
   app.get("/api/workspaces/:id/codemap/around", (req, res) => {
     const ws = getWs(req.params.id);

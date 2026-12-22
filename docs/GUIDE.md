@@ -420,12 +420,31 @@ the tabs, next to the folder chips. Click it:
    it tells you to install Python from python.org first.
 2. **Build the map.** graphify reads every code file in the workspace's folders. It runs **offline** (code only, no API
    key, nothing sent anywhere) and keeps the map in RinAgent's own folder (`maps\` next to `workspaces.json`), so
-   **nothing is added to your repos** and the Changes panel doesn't see it. As a guide, 5,000 files took about 15 seconds.
+   **nothing is added to your repos** and the Changes panel doesn't see it.
+
+**How long it takes** depends mostly on how many files graphify reads, and Windows is much slower at it than Linux: a
+real Angular repo with 5,300 files took 24 minutes, a .NET repo with 2,200 files about 6. The panel shows a timer while
+it builds, how long each folder took afterwards, and a **Stop** button. Stopping loses nothing: graphify keeps the files
+it finished, so the next build carries on from there. Later **Update now** runs only read the files that changed.
+
+**Leave out what isn't your code.** Under **Leave out of the map** in the panel, RinAgent lists the folders that make up
+most of the map, each with a **Leave out** button. Icon packs, copied libraries and generated files often turn out to be
+half the map (and of the build time), and they only get in Claude's way. The rules are written like `.gitignore`, one
+per line; new maps start with these, which are never code someone wrote:
+`*.min.js`, `*.bundle.js`, `*.chunk.js`, `**/assets/**/*.js` and `wwwroot/lib/`. Changes apply from the next build; use
+**Rebuild from scratch** to take things already in the map out. RinAgent hands the list to graphify for the run only:
+nothing is written into your repos or your git settings.
 
 **Frontend and backend, linked.** After mapping, RinAgent links your Angular HTTP calls (`HttpClient` and Kendo
-`DataSource` URLs) to the C# controller actions that serve them (`[Route]`, `[RoutePrefix]`, `[HttpGet("…")]`…). So
-"who calls this endpoint?" finds the Angular service, and Claude can follow a click all the way from a component to the
-database. The panel shows how many calls it linked. Routes set up only in `WebApiConfig` (no attributes) aren't linked.
+`DataSource` URLs) to the C# code that serves them:
+
+- **Controllers** with attribute routes (`[Route]`, `[RoutePrefix]`, `[HttpGet("…")]`…): linked to the action method.
+- **Minimal APIs** (`app.MapGet("…")`, `group.MapPost("…")` with `MapGroup("api/…")` prefixes in the same file): linked to
+  the method that registers the route, such as `MapEndpoints()`, and from there to the query or command it sends.
+
+So "who calls this endpoint?" finds the Angular service, and Claude can follow a click all the way from a component to
+the database. The panel shows how many calls and endpoints it found and how many it linked. Not linked: routes set up
+only in `WebApiConfig`, route groups created in another file, and routes built from constants instead of text.
 
 **Keeping it up to date.** The map only changes when you click **Update now** (only changed files are read again) or
 **Rebuild from scratch**. The chip shows when it was last updated, e.g. **Map · 2h ago**, and turns yellow when a

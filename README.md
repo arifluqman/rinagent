@@ -51,7 +51,9 @@ descriptions and lines are original, and member names are used only to say which
 - **Code map (optional).** Per workspace, a map made with [graphify](https://github.com/Graphify-Labs/graphify)
   (installed on request, not bundled): `graphify extract --code-only --no-cluster` per repo into `maps/<workspace>/`
   next to the config, merged, plus RinAgent's own frontend→backend links (Angular `HttpClient`/Kendo URLs matched to
-  ASP.NET attribute routes, added as `calls` edges; `server/src/apilinks.ts`). Claude gets a short note and a once-per-reply
+  ASP.NET attribute routes and Minimal API `Map*`/`MapGroup` routes, added as `calls` edges; `server/src/apilinks.ts`).
+  A per-workspace leave-out list (`maps/<ws>/skip.json`) reaches graphify as a temporary `core.excludesFile` through
+  `GIT_CONFIG_*` variables; builds can be stopped (the process tree is ended). Claude gets a short note and a once-per-reply
   nudge (PreToolUse hook) before searches; read-only lookups on that map are approved automatically. Updates only on
   click. "Draw around it" is RinAgent's own view (`web/src/app/map-view.component.ts`, vis-network, theme and folder
   colours, data from `GET …/codemap/around`); the whole map, call flow and folder tree are graphify's pages, restyled to

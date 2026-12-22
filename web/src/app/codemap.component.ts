@@ -58,12 +58,20 @@ import { resolveColor } from './colors';
           <section>
             @if (build(); as b) {
               @if (b.error) {
-                <h4 class="err-h"><app-icon name="triangle-alert" /> The map couldn't be built</h4>
-                <p class="err">{{ b.error }}</p>
+                @if (b.error.startsWith('Stopped')) {
+                  <h4>Build stopped</h4>
+                  <p class="muted">{{ b.error.replace('Stopped. ', '') }}</p>
+                } @else {
+                  <h4 class="err-h"><app-icon name="triangle-alert" /> The map couldn't be built</h4>
+                  <p class="err">{{ b.error }}</p>
+                }
                 @if (b.log.length) { <pre class="log">{{ b.log.slice(-8).join('\\n') }}</pre> }
                 <button (click)="svc.clearBuildError(wsId)">OK</button>
               } @else {
-                <app-loading [label]="b.text" [count]="b.files ? b.files.toLocaleString() + ' files to read' : ''" [since]="b.since" />
+                <div class="building">
+                  <app-loading [label]="b.text" [count]="b.files ? b.files.toLocaleString() + ' files to read' : ''" [since]="b.since" />
+                  <button (click)="svc.stop(wsId)" title="Stop building. graphify keeps the files it finished, so the next build picks up from there.">Stop</button>
+                </div>
                 @if (b.log.length) { <pre class="log">{{ b.log.slice(-4).join('\\n') }}</pre> }
                 <p class="muted">You can close this panel: the map keeps building, and the chip under the tabs shows when it's done.</p>
               }
@@ -78,6 +86,7 @@ import { resolveColor } from './colors';
                       <td class="mono">{{ r.commit ? r.commit.slice(0, 8) : '' }}</td>
                       <td>{{ (r.files ?? 0).toLocaleString() }} code files</td>
                       <td class="muted">{{ (r.nodes ?? 0).toLocaleString() }} items</td>
+                      <td class="muted">@if (r.seconds != null) { {{ duration(r.seconds) }} }</td>
                     }
                   </tr>
                 }
@@ -122,6 +131,30 @@ import { resolveColor } from './colors';
               <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="map" /> Build the map</button>
             }
           </section>
+          <details class="skip" [open]="skipOpen()" (toggle)="skipOpen.set($any($event.target).open)">
+            <summary>Leave out of the map <span class="muted">({{ (status()?.skip ?? []).length }} rule{{ (status()?.skip ?? []).length === 1 ? '' : 's' }})</span></summary>
+            @if (heavy().length) {
+              <p class="muted small">The biggest folders in this map. Leave out the ones that aren't code you work on (icon packs, copied libraries, generated files):</p>
+              <ul class="heavy">
+                @for (h of heavy(); track h.alias + h.folder) {
+                  <li>
+                    <i class="sw" [style.background]="agent.aliasColors()[h.alias]"></i>
+                    <span class="mono">{{ h.folder }}</span>
+                    <span class="muted">{{ h.label }} · {{ h.share }}% of its map · {{ h.files.toLocaleString() }} files</span>
+                    @if (isSkipped(h.folder)) { <span class="muted">left out</span> }
+                    @else { <button (click)="skipFolder(h.folder)">Leave out</button> }
+                  </li>
+                }
+              </ul>
+            }
+            <label class="muted small" for="skiplist">One rule per line, written like <code>.gitignore</code> (folders end with <code>/</code>):</label>
+            <textarea id="skiplist" rows="6" spellcheck="false" [value]="skipText()" (input)="skipDraft.set($any($event.target).value)"></textarea>
+            <div class="acts">
+              <button class="primary" (click)="saveSkip()" [disabled]="skipDraft() === null">Save</button>
+              @if (skipNote()) { <span class="muted small">{{ skipNote() }}</span> }
+            </div>
+            <p class="muted small">Applies from the next build. Use <b>Rebuild from scratch</b> to drop what's already in the map. Nothing is written into your repos.</p>
+          </details>
           <p class="muted small">graphify {{ svc.tool()!.version }}</p>
         }
 
@@ -157,6 +190,17 @@ import { resolveColor } from './colors';
     .around input { flex: 1 1 260px; font: inherit; font-size: 13px; padding: 5px 9px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
     .around input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
     .around select { font: inherit; font-size: 13px; }
+    .building { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    details.skip { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+    details.skip summary { cursor: pointer; color: var(--heading); font-size: 13.5px; }
+    details.skip textarea { width: 100%; box-sizing: border-box; margin-top: 4px; font: 12.5px var(--mono); color: var(--text); background: var(--bg);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; resize: vertical; }
+    details.skip textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+    .heavy { list-style: none; margin: 6px 0 10px; padding: 0; }
+    .heavy li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; flex-wrap: wrap; }
+    .heavy .mono { color: var(--heading); }
+    .heavy button { font-size: 12px; padding: 1px 9px; margin-left: auto; }
+    .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
     .off { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
   `],
 })
@@ -203,6 +247,36 @@ export class CodeMapPanelComponent implements OnInit {
   }
   openAround() {
     if (this.q().trim()) this.around.emit({ q: this.q().trim(), depth: this.depth() });
+  }
+
+  // ---- what's left out ----
+  skipOpen = signal(false);
+  skipDraft = signal<string | null>(null);
+  skipNote = signal('');
+  skipText = computed(() => this.skipDraft() ?? (this.status()?.skip ?? []).join('\n'));
+  heavy = computed(() => this.status()?.meta?.heavy ?? []);
+  isSkipped = (folder: string) => (this.status()?.skip ?? []).some((p) => p.replace(/\/+$/, '') === folder);
+  async saveSkip() {
+    const lines = (this.skipDraft() ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    try {
+      const saved = await this.svc.saveSkip(this.wsId, lines);
+      this.skipDraft.set(null);
+      this.skipNote.set(`Saved ${saved.length} rule${saved.length === 1 ? '' : 's'}. Rebuild from scratch to apply them to the whole map.`);
+    } catch (e) { this.skipNote.set((e as Error).message); }
+  }
+  async skipFolder(folder: string) {
+    const list = [...(this.status()?.skip ?? []), `${folder}/`];
+    try {
+      await this.svc.saveSkip(this.wsId, list);
+      this.skipDraft.set(null);
+      this.skipNote.set(`${folder}/ will be left out. Rebuild from scratch to take it out of the map.`);
+    } catch (e) { this.skipNote.set((e as Error).message); }
+  }
+  /** "45 s", "24 min", "1 h 5 min". */
+  duration(s: number) {
+    if (s < 60) return `${s} s`;
+    const m = Math.round(s / 60);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   }
 
   ngOnInit() {

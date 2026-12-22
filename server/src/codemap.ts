@@ -3,8 +3,8 @@
 // graphify isn't shipped with RinAgent: it's installed on first use, with your say-so. Maps are built offline
 // (code only, no API key) into RinAgent's own folder, so nothing is written into your repos.
 // Building and updating happen only when you click; the map remembers when, and from which commit.
-import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Workspace } from "./config.js";
@@ -12,10 +12,14 @@ import { addApiEdges, findApiLinks } from "./apilinks.js";
 
 interface RunResult { code: number; out: string; err: string }
 /** Runs a program; `onLine` hears its output line by line (stdout and stderr). */
-function run(cmd: string, args: string[], opts: { cwd?: string; onLine?: (l: string) => void; timeoutMs?: number } = {}): Promise<RunResult> {
+function run(cmd: string, args: string[], opts: { cwd?: string; onLine?: (l: string) => void; timeoutMs?: number; env?: Record<string, string>; onSpawn?: (p: ChildProcess) => void } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     let out = "", err = "", buf = "";
-    const p = spawn(cmd, args, { cwd: opts.cwd, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", NO_COLOR: "1" } });
+    const p = spawn(cmd, args, {
+      cwd: opts.cwd, windowsHide: true, detached: !WIN, // its own process group, so Stop can end graphify's workers too
+      env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", NO_COLOR: "1", ...(opts.env ?? {}) },
+    });
+    opts.onSpawn?.(p);
     const timer = opts.timeoutMs ? setTimeout(() => p.kill(), opts.timeoutMs) : undefined;
     const feed = (d: Buffer, to: "out" | "err") => {
       const s = d.toString("utf8");
@@ -32,6 +36,12 @@ function run(cmd: string, args: string[], opts: { cwd?: string; onLine?: (l: str
   });
 }
 const WIN = process.platform === "win32";
+/** Ends a program and everything it started (graphify runs its parsing in worker processes). */
+function stopTree(p: ChildProcess) {
+  if (!p.pid || p.exitCode !== null) return;
+  if (WIN) spawn("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true });
+  else { try { process.kill(-p.pid, "SIGTERM"); } catch { p.kill("SIGTERM"); } }
+}
 const exeName = WIN ? "graphify.exe" : "graphify";
 
 // ---------- finding and installing graphify ----------
@@ -130,8 +140,10 @@ export const mapFile = (wsId: string) => path.join(mapDir(wsId), "map.json");
 const metaFile = (wsId: string) => path.join(mapDir(wsId), "meta.json");
 const repoGraph = (wsId: string, alias: string) => path.join(mapDir(wsId), safe(alias), "graphify-out", "graph.json");
 
-export interface RepoMapInfo { alias: string; label: string; commit: string | null; files: number | null; nodes: number | null; error?: string }
-export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; apiCalls: number; apiEndpoints: number }
+export interface RepoMapInfo { alias: string; label: string; commit: string | null; files: number | null; nodes: number | null; seconds?: number; error?: string }
+/** A folder that takes up a big share of a repo's map (a candidate to leave out if it isn't your code). */
+export interface HeavyFolder { alias: string; label: string; folder: string; items: number; files: number; share: number }
+export interface MapMeta { builtAt: string; graphifyVersion?: string; repos: RepoMapInfo[]; apiLinks: number; apiCalls: number; apiEndpoints: number; heavy?: HeavyFolder[] }
 export interface MapStatus {
   enabled: boolean;
   exists: boolean;
@@ -141,9 +153,77 @@ export interface MapStatus {
   changedSince?: string[];
   /** Forward-slash path of map.json (what Claude passes as --graph). */
   graph?: string;
+  /** What's left out of the map (.gitignore style). */
+  skip: string[];
 }
 
 const building = new Set<string>();
+/** The graphify process each build is running now (for Stop). */
+const running = new Map<string, ChildProcess>();
+const stopped = new Set<string>();
+
+// ---------- leaving things out ----------
+
+/** Left out of every new map: built, copied or bundled files, not code someone wrote. */
+export const DEFAULT_SKIP = ["*.min.js", "*.bundle.js", "*.chunk.js", "**/assets/**/*.js", "wwwroot/lib/"];
+const skipFile = (wsId: string) => path.join(mapDir(wsId), "skip.json");
+export function readSkip(wsId: string): string[] {
+  try { const s = JSON.parse(readFileSync(skipFile(wsId), "utf8")); if (Array.isArray(s)) return s.filter((x) => typeof x === "string"); } catch { /* default */ }
+  return [...DEFAULT_SKIP];
+}
+export function saveSkip(wsId: string, patterns: unknown): string[] {
+  if (!Array.isArray(patterns)) throw new Error("Expected a list of patterns.");
+  const clean = [...new Set(patterns.map((p) => String(p).trim()).filter((p) => p && !p.startsWith("#") && p.length < 300 && !/[\r\n]/.test(p)))].slice(0, 200);
+  mkdirSync(mapDir(wsId), { recursive: true });
+  writeFileSync(skipFile(wsId), JSON.stringify(clean, null, 1));
+  return clean;
+}
+
+/**
+ * graphify skips what git ignores, including git's user-wide excludes file. RinAgent hands it an excludes file of its
+ * own for the run (your own global excludes, plus this workspace's leave-out list), through git's environment
+ * settings: nothing is written into your repos or your git config.
+ */
+async function excludeEnv(wsId: string): Promise<Record<string, string>> {
+  let mine = "";
+  const configured = await firstLine("git", ["config", "--global", "--path", "--get", "core.excludesFile"]);
+  const xdg = process.env.XDG_CONFIG_HOME;
+  const own = configured || path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".config"), "git", "ignore");
+  try { mine = readFileSync(own, "utf8"); } catch { /* none */ }
+  const file = path.join(mapDir(wsId), "exclude.txt");
+  writeFileSync(file, `${mine.trimEnd()}\n\n# RinAgent code map: left out for this workspace\n${readSkip(wsId).join("\n")}\n`);
+  return { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.excludesFile", GIT_CONFIG_VALUE_0: file };
+}
+
+/** The folders that make up most of a repo's map: deepest ones holding at least 8% of its items. */
+function heavyFolders(alias: string, label: string, nodes: { source_file?: string }[]): HeavyFolder[] {
+  const total = nodes.length;
+  if (total < 500) return [];
+  const items = new Map<string, number>(), files = new Map<string, Set<string>>();
+  for (const n of nodes) {
+    const f = slash(n.source_file ?? "");
+    const parts = f.split("/");
+    for (let d = 1; d < Math.min(parts.length, 8); d++) {
+      const k = parts.slice(0, d).join("/");
+      items.set(k, (items.get(k) ?? 0) + 1);
+      (files.get(k) ?? files.set(k, new Set()).get(k)!).add(f);
+    }
+  }
+  let cands = [...items].filter(([, n]) => n >= total * 0.08);
+  // Prefer the specific folder: drop a folder when one inside it holds most (60%+) of its items.
+  cands = cands.filter(([k, n]) => !cands.some(([c, m]) => c.startsWith(k + "/") && m >= n * 0.6));
+  return cands.sort((a, b) => b[1] - a[1]).slice(0, 6)
+    .map(([folder, n]) => ({ alias, label, folder, items: n, files: files.get(folder)!.size, share: Math.round((n / total) * 100) }));
+}
+
+/** Stops a running build (it ends with "Stopped"; graphify keeps the files it finished, so the next build is quicker). */
+export function stopBuild(wsId: string): boolean {
+  const p = running.get(wsId);
+  if (!building.has(wsId)) return false;
+  stopped.add(wsId);
+  if (p) stopTree(p);
+  return true;
+}
 function readMeta(wsId: string): MapMeta | undefined {
   try { return JSON.parse(readFileSync(metaFile(wsId), "utf8")); } catch { return undefined; }
 }
@@ -155,7 +235,7 @@ export const slash = (p: string) => p.replace(/\\/g, "/");
 export async function mapStatus(ws: Workspace): Promise<MapStatus> {
   const meta = readMeta(ws.id);
   const exists = !!meta && existsSync(mapFile(ws.id));
-  const status: MapStatus = { enabled: !!ws.codeMap, exists, building: building.has(ws.id), ...(meta ? { meta } : {}) };
+  const status: MapStatus = { enabled: !!ws.codeMap, exists, building: building.has(ws.id), skip: readSkip(ws.id), ...(meta ? { meta } : {}) };
   if (exists) {
     status.graph = slash(mapFile(ws.id));
     const changed: string[] = [];
@@ -185,6 +265,9 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
   building.add(ws.id);
   try {
     mkdirSync(mapDir(ws.id), { recursive: true });
+    stopped.delete(ws.id);
+    const env = await excludeEnv(ws.id);
+    const heavy: HeavyFolder[] = [];
     const repos: RepoMapInfo[] = [];
     for (let i = 0; i < ws.roots.length; i++) {
       const r = ws.roots[i];
@@ -192,9 +275,12 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
       const info: RepoMapInfo = { alias: r.alias, label: r.label, commit: await headOf(r.path), files: null, nodes: null };
       // --no-cluster: graphify's grouping is most of the build time, and lookups don't need it
       const args = ["extract", r.path, "--code-only", "--no-cluster", "--out", path.join(mapDir(ws.id), safe(r.alias)), ...(full ? ["--force"] : [])];
+      const began = Date.now();
       const res = await run(tool.path, args, {
         cwd: r.path,
-        timeoutMs: 60 * 60_000,
+        env,
+        onSpawn: (p) => running.set(ws.id, p),
+        timeoutMs: 3 * 60 * 60_000,
         onLine: (line) => {
           const files = /extraction on ([\d,]+) code files/i.exec(line);
           if (files) { info.files = Number(files[1].replace(/,/g, "")); onProgress({ phase: "repo", alias: r.alias, label: r.label, index: i, count: ws.roots.length, files: info.files }); }
@@ -208,7 +294,11 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
         const g = JSON.parse(readFileSync(repoGraph(ws.id, r.alias), "utf8")) as { nodes: { source_file?: string; file_type?: string }[] };
         info.nodes = g.nodes.length;
         info.files = new Set(g.nodes.filter((n) => n.source_file && n.file_type !== "external").map((n) => n.source_file)).size;
+        heavy.push(...heavyFolders(r.alias, r.label, g.nodes));
       } catch { /* no graph: the error below says why */ }
+      running.delete(ws.id);
+      info.seconds = Math.round((Date.now() - began) / 1000);
+      if (stopped.has(ws.id)) throw new Error("Stopped. graphify keeps the files it had finished, so the next build picks up from there.");
       if (res.code !== 0 || !existsSync(repoGraph(ws.id, r.alias))) info.error = (res.err || res.out).trim().split(/\r?\n/).slice(-3).join(" ").slice(0, 400) || `graphify stopped (exit code ${res.code})`;
       repos.push(info);
     }
@@ -227,15 +317,17 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
     const graph = JSON.parse(readFileSync(merged, "utf8"));
     const roots = ws.roots.filter((r) => ok.some((o) => o.alias === r.alias));
     const api = await findApiLinks(roots);
-    const apiLinks = addApiEdges(graph, api.links, ok.length === 1);
+    const apiLinks = addApiEdges({ nodes: graph.nodes, links: linksOf(graph) }, api.links, ok.length === 1);
     writeFileSync(mapFile(ws.id), JSON.stringify(graph));
     rmSync(merged, { force: true }); // map.json has it all
     rmSync(viewsDir(ws.id), { recursive: true, force: true }); // drawn from the old map: made again when asked
 
-    const meta: MapMeta = { builtAt: new Date().toISOString(), graphifyVersion: tool.version, repos, apiLinks, apiCalls: api.calls.length, apiEndpoints: api.endpoints.length };
+    const meta: MapMeta = { builtAt: new Date().toISOString(), graphifyVersion: tool.version, repos, apiLinks, apiCalls: api.calls.length, apiEndpoints: api.endpoints.length, heavy };
     writeFileSync(metaFile(ws.id), JSON.stringify(meta, null, 1));
   } finally {
     building.delete(ws.id);
+    running.delete(ws.id);
+    stopped.delete(ws.id);
   }
   return mapStatus(ws);
 }
@@ -260,7 +352,35 @@ export function useLocalLibraries(html: string) {
 interface MapNode { id: string; label?: string; source_file?: string; source_location?: string; file_type?: string; type?: string; repo?: string; _callable_class?: boolean }
 interface MapLink { source: string; target: string; relation?: string; context?: string; confidence?: string }
 interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: MapNode[]; links: MapLink[]; hyperedges?: unknown[] }
-const readMap = (wsId: string) => JSON.parse(readFileSync(mapFile(wsId), "utf8")) as MapGraph;
+
+/**
+ * A graph's list of links. graphify has called it "links" and, in newer versions, "edges": this is the list either way
+ * (the same array, so adding to it adds to the graph).
+ */
+export function linksOf(g: { links?: unknown; edges?: unknown }): any[] {
+  if (Array.isArray(g.links)) return g.links;
+  if (Array.isArray(g.edges)) return g.edges;
+  (g as { links?: unknown[] }).links = [];
+  return (g as { links: unknown[] }).links;
+}
+/** The name `like` (a graph graphify wrote) uses for its links: "edges" in newer graphify, "links" before. */
+const linksKey = (like: object) => (Array.isArray((like as { edges?: unknown }).edges) && !Array.isArray((like as { links?: unknown }).links) ? "edges" : "links");
+
+/** Maps are big (tens of MB for a large repo): keep the last few parsed, until the file changes. */
+const mapCache = new Map<string, { mtime: number; g: MapGraph; raw: object }>();
+function readMapCached(wsId: string): { g: MapGraph; raw: object } {
+  const file = mapFile(wsId);
+  const mtime = statSync(file).mtimeMs;
+  const hit = mapCache.get(wsId);
+  if (hit && hit.mtime === mtime) return hit;
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const g: MapGraph = { ...raw, links: linksOf(raw) };
+  mapCache.delete(wsId);
+  mapCache.set(wsId, { mtime, g, raw });
+  while (mapCache.size > 3) mapCache.delete(mapCache.keys().next().value!);
+  return { g, raw };
+}
+const readMap = (wsId: string) => readMapCached(wsId).g;
 
 /** Where things called `q` are: exact names first (Name, Name(), Class.Name(), file name), else names containing it. */
 function findStarts(g: MapGraph, q: string) {
@@ -398,7 +518,13 @@ export async function mapView(ws: Workspace, kind: ViewKind, q = "", depth = 2):
   const sub = path.join(dir, `around-${key}`);
   if (!existsSync(path.join(sub, "graph.html"))) {
     mkdirSync(sub, { recursive: true });
-    writeFileSync(path.join(sub, "graph.json"), JSON.stringify(around(g, starts.map((n) => n.id), d)));
+    // Written the way this graphify writes graphs (its links called "edges" or "links"), since it reads it back.
+    const { raw } = readMapCached(ws.id);
+    const piece = around(g, starts.map((n) => n.id), d);
+    const out: Record<string, unknown> = { ...raw, nodes: piece.nodes, hyperedges: [] };
+    delete out.links; delete out.edges;
+    out[linksKey(raw)] = piece.links;
+    writeFileSync(path.join(sub, "graph.json"), JSON.stringify(out));
   }
   return draw(["export", "html", "--graph", path.join(sub, "graph.json")], path.join(sub, "graph.html"));
 }
