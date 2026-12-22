@@ -10,7 +10,7 @@ import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
-import { buildMap, deleteMap, graphifyInfo, installGraphify, mapPage, mapStatus, setMapsRoot } from "./codemap.js";
+import { buildMap, deleteMap, graphifyInfo, installGraphify, mapStatus, mapView, setMapsRoot, useLocalLibraries, ViewError, type ViewKind } from "./codemap.js";
 import { commitDetail, commitFiles, draftMessage, repoLog, setMarksFile } from "./commits.js";
 import { repoChanges, workspaceChanges } from "./diffs.js";
 import { API_VERSION } from "./version.js";
@@ -206,11 +206,31 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     catch (err) { line({ error: err instanceof Error ? err.message : String(err) }); }
     res.end();
   });
-  // graphify's interactive picture of the map.
-  app.get("/api/workspaces/:id/codemap/page", async (req, res) => {
+  // A view of the map, as a page (?q=Name&depth=2 for "around"). Errors come back as a small page too,
+  // with "did you mean" links, since this opens in its own browser tab.
+  app.get("/api/workspaces/:id/codemap/view/:kind", async (req, res) => {
     const ws = getWs(req.params.id);
-    if (!ws) return void res.status(404).send("Unknown workspace");
-    try { res.sendFile(await mapPage(ws)); } catch (err) { res.status(404).type("text/plain").send(err instanceof Error ? err.message : String(err)); }
+    const kind = req.params.kind as ViewKind;
+    if (!ws || !["graph", "around", "flow", "tree"].includes(kind)) return void res.status(404).send("Unknown workspace or view");
+    const q = String(req.query.q ?? ""), depth = Number(req.query.depth ?? 2);
+    try {
+      const file = await mapView(ws, kind, q, depth);
+      res.setHeader("Cache-Control", "no-store");
+      const what = { graph: "whole map", flow: "call flow", tree: "folders and files", around: `around ${q.trim()}` }[kind];
+      const title = `Code map · ${ws.name} · ${what}`.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+      res.type("html").send(useLocalLibraries(readFileSync(file, "utf8")).replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`));
+    } catch (err) {
+      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+      const msg = err instanceof Error ? err.message : String(err);
+      const sugg = err instanceof ViewError ? err.suggestions : [];
+      const link = (s: string) => `<a href="around?q=${encodeURIComponent(s)}&amp;depth=${depth || 2}">${esc(s)}</a>`;
+      res.status(404).type("html").send(`<!doctype html><meta charset="utf-8"><title>Code map</title>
+<body style="font:15px system-ui,sans-serif;background:#1b1d26;color:#e6e6ef;padding:40px;max-width:720px;line-height:1.5">
+<h2 style="margin-top:0">Code map: ${esc(ws.name)}</h2><p>${esc(msg)}</p>
+${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
+<form action="around"><input name="q" value="${esc(q)}" placeholder="Class, method or file" style="font:inherit;padding:6px 10px">
+<input type="hidden" name="depth" value="${depth || 2}"> <button style="font:inherit;padding:6px 12px">Draw around it</button></form></body>`);
+    }
   });
   app.delete("/api/workspaces/:id/codemap", (req, res) => {
     try { deleteMap(req.params.id); res.json({ ok: true }); } catch (err) { res.status(409).json({ error: err instanceof Error ? err.message : String(err) }); }

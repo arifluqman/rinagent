@@ -6,7 +6,7 @@ a frontend and a backend repo at the same time.
 > **Using RinAgent?** Read the **[user guide](docs/GUIDE.md)**. It's also in the app under **Help**.
 > This README is for people changing RinAgent itself.
 
-Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)). Icons from [Lucide](https://lucide.dev) (ISC, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+Made by **@heyakariin**. MIT licensed (see [LICENSE](LICENSE)). Icons from [Lucide](https://lucide.dev); mermaid, d3 and vis-network for the code map's views (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 **You need an Anthropic API key** (from the Claude Console, pay as you go) in the `ANTHROPIC_API_KEY` environment
 variable. RinAgent is built on the Claude Agent SDK, and Anthropic doesn't allow apps like this to use a claude.ai
@@ -53,7 +53,8 @@ descriptions and lines are original, and member names are used only to say which
   next to the config, merged, plus RinAgent's own frontend→backend links (Angular `HttpClient`/Kendo URLs matched to
   ASP.NET attribute routes, added as `calls` edges; `server/src/apilinks.ts`). Claude gets a short note and a once-per-reply
   nudge (PreToolUse hook) before searches; read-only lookups on that map are approved automatically. Updates only on
-  click. See `server/src/codemap.ts`.
+  click. Views (around a name, whole map, call flow, folder tree) are graphify's pages, served by RinAgent with the
+  drawing libraries from `web/public/vendor/` instead of CDNs. See `server/src/codemap.ts`.
 - **Commit and commit history.** The Changes panel commits ticked files in each repo with one message
   (`git commit --only` with the paths, so other staged work stays out; new files are added first and un-added if a hook
   rejects the commit). *Draft with Claude* is a one-off `query()` on `haiku` with no tools, no settings and

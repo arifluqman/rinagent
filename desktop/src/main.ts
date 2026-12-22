@@ -175,8 +175,10 @@ function createWindow(url: string) {
 
   // Links to other sites open in the normal browser; the window only ever shows RinAgent.
   // "Open in editor" links (vscode://file/…) are handed to Windows, which starts the editor.
+  // Code map views are pages of their own (served by RinAgent's server): they open in your browser too.
+  const mapView = (target: string) => target.startsWith(origin) && /\/api\/workspaces\/[^/]+\/codemap\/view\//.test(target);
   const external = (target: string) =>
-    (/^https?:\/\//.test(target) && !target.startsWith(origin)) || EDITOR_LINK.test(target);
+    (/^https?:\/\//.test(target) && !target.startsWith(origin)) || EDITOR_LINK.test(target) || mapView(target);
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (external(target)) void shell.openExternal(target);
     return { action: "deny" };

@@ -436,8 +436,19 @@ one-line reminder (once per reply) when it goes to search files. Its lookups (`g
 `callees`, `chain`…) run **without an approval card**, because they only read the map; anything else still asks.
 You'll see them as ordinary terminal steps.
 
-**Open the map** in the panel shows graphify's interactive picture of it in a new browser tab. **Turn off** stops Claude
-using it (the files stay); **Delete the map files** removes them.
+**See the map.** Under *See the map* in the panel, each view opens in its own browser tab:
+
+| View | What you see |
+|---|---|
+| **Draw around it** | Type a class, method or file (e.g. `ClaimsService`) and pick 1–3 steps: what it calls, what calls it, and their neighbours, as a graph you can drag and zoom. Works on any size of map. If the name isn't found, the page suggests close matches. |
+| **Whole map** | Everything as one graph. Only for maps up to 5,000 items; bigger ones are too much to draw at once, so draw around something instead. |
+| **Call flow** | Diagrams of how calls flow through the code, section by section, with tables of who calls what. |
+| **Folders and files** | The folders and files as a tree you can fold and unfold, with each file's classes and methods. |
+
+The first time a view is drawn takes a moment (a few seconds on big maps); after that it opens straight away until the
+next update. The pages work offline: RinAgent serves the drawing libraries itself.
+
+**Turn off** stops Claude using the map (the files stay); **Delete the map files** removes them.
 
 ---
 

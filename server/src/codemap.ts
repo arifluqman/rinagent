@@ -230,7 +230,7 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
     const apiLinks = addApiEdges(graph, api.links, ok.length === 1);
     writeFileSync(mapFile(ws.id), JSON.stringify(graph));
     rmSync(merged, { force: true }); // map.json has it all
-    rmSync(path.join(mapDir(ws.id), "graph.html"), { force: true }); // stale now; made again on "Open map"
+    rmSync(viewsDir(ws.id), { recursive: true, force: true }); // drawn from the old map: made again when asked
 
     const meta: MapMeta = { builtAt: new Date().toISOString(), graphifyVersion: tool.version, repos, apiLinks, apiCalls: api.calls.length, apiEndpoints: api.endpoints.length };
     writeFileSync(metaFile(ws.id), JSON.stringify(meta, null, 1));
@@ -240,16 +240,103 @@ export async function buildMap(ws: Workspace, full: boolean, onProgress: (p: Bui
   return mapStatus(ws);
 }
 
-/** The interactive page graphify draws for a map (made on first ask after each build). */
-export async function mapPage(ws: Workspace): Promise<string> {
-  const page = path.join(mapDir(ws.id), "graph.html");
-  if (existsSync(page)) return page;
+// ---------- views (pages graphify draws from the map) ----------
+
+export type ViewKind = "graph" | "around" | "flow" | "tree";
+/** Above this many items graphify won't draw the whole map (it would need its slow grouping step). */
+export const WHOLE_GRAPH_LIMIT = 5000;
+const viewsDir = (wsId: string) => path.join(mapDir(wsId), "views");
+
+/** graphify's pages load their drawing library from a CDN; RinAgent serves its own copy (works offline). */
+const LOCAL_LIBS: [RegExp, string][] = [
+  [/https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@[^"']*/g, "/vendor/mermaid.min.js"],
+  [/https:\/\/d3js\.org\/d3\.v7(\.min)?\.js/g, "/vendor/d3.min.js"],
+  [/https:\/\/unpkg\.com\/vis-network@[^"']*/g, "/vendor/vis-network.min.js"],
+];
+export function useLocalLibraries(html: string) {
+  return LOCAL_LIBS.reduce((h, [re, local]) => h.replace(re, local), html);
+}
+
+interface MapGraph { directed?: boolean; multigraph?: boolean; graph?: unknown; nodes: { id: string; label?: string; source_file?: string; file_type?: string }[]; links: { source: string; target: string }[]; hyperedges?: unknown[] }
+const readMap = (wsId: string) => JSON.parse(readFileSync(mapFile(wsId), "utf8")) as MapGraph;
+
+/** Where things called `q` are: exact names first (Name, Name(), Class.Name(), file name), else names containing it. */
+function findStarts(g: MapGraph, q: string) {
+  const want = q.trim().toLowerCase().replace(/\(\)$/, "");
+  const name = (n: MapGraph["nodes"][number]) => (n.label ?? "").toLowerCase().replace(/\(\)$/, "").replace(/^\./, "");
+  const exact = g.nodes.filter((n) => n.file_type !== "external" && (name(n) === want || name(n).endsWith("." + want) || (n.source_file ?? "").toLowerCase().endsWith("/" + want)));
+  if (exact.length) return { starts: exact.slice(0, 20), suggestions: [] as string[] };
+  const near = [...new Set(g.nodes.filter((n) => n.file_type !== "external" && name(n).includes(want)).map((n) => n.label ?? ""))].slice(0, 12);
+  return { starts: [], suggestions: near };
+}
+
+/** Everything within `depth` steps of the starting items (either direction), at most `cap` items. */
+function around(g: MapGraph, starts: string[], depth: number, cap = 300): MapGraph {
+  const adj = new Map<string, string[]>();
+  for (const l of g.links) {
+    (adj.get(l.source) ?? adj.set(l.source, []).get(l.source)!).push(l.target);
+    (adj.get(l.target) ?? adj.set(l.target, []).get(l.target)!).push(l.source);
+  }
+  const keep = new Set(starts);
+  let frontier = [...starts];
+  for (let d = 0; d < depth && frontier.length && keep.size < cap; d++) {
+    const next: string[] = [];
+    for (const id of frontier) for (const nb of adj.get(id) ?? []) {
+      if (keep.size >= cap) break;
+      if (!keep.has(nb)) { keep.add(nb); next.push(nb); }
+    }
+    frontier = next;
+  }
+  return { ...g, nodes: g.nodes.filter((n) => keep.has(n.id)), links: g.links.filter((l) => keep.has(l.source) && keep.has(l.target)), hyperedges: [] };
+}
+
+export class ViewError extends Error {
+  constructor(message: string, readonly suggestions: string[] = []) { super(message); }
+}
+
+/**
+ * Draws one view of a workspace's map and returns the page's file (cached until the map is updated):
+ *   graph   the whole map, as a network (small maps only)
+ *   around  the items within `depth` steps of the things called `q` (any map size)
+ *   flow    a call-flow diagram, section by section
+ *   tree    the folders and files, as a collapsible tree
+ */
+export async function mapView(ws: Workspace, kind: ViewKind, q = "", depth = 2): Promise<string> {
   const tool = await graphifyInfo();
-  if (!tool.installed || !tool.path || !existsSync(mapFile(ws.id))) throw new Error("There's no map to show yet.");
-  const res = await run(tool.path, ["export", "html", "--graph", mapFile(ws.id)], { cwd: mapDir(ws.id), timeoutMs: 10 * 60_000 });
-  // graphify writes graph.html next to the graph it was given
-  if (res.code !== 0 || !existsSync(page)) throw new Error(`graphify couldn't draw the map: ${(res.err || res.out).trim().slice(0, 300)}`);
-  return page;
+  if (!tool.installed || !tool.path) throw new ViewError("graphify isn't installed.");
+  if (!existsSync(mapFile(ws.id))) throw new ViewError("There's no map to show yet: build it first.");
+  const dir = viewsDir(ws.id);
+  mkdirSync(dir, { recursive: true });
+  const draw = async (args: string[], out: string) => {
+    if (existsSync(out)) return out;
+    const res = await run(tool.path!, args, { cwd: dir, timeoutMs: 10 * 60_000 });
+    if (res.code !== 0 || !existsSync(out)) throw new ViewError(`graphify couldn't draw it: ${(res.err || res.out).trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300)}`);
+    return out;
+  };
+  if (kind === "flow") return draw(["export", "callflow-html", "--graph", mapFile(ws.id), "--output", path.join(dir, "flow.html")], path.join(dir, "flow.html"));
+  if (kind === "tree") return draw(["tree", "--graph", mapFile(ws.id), "--output", path.join(dir, "tree.html"), "--label", ws.name], path.join(dir, "tree.html"));
+  if (kind === "graph") {
+    const items = (readMeta(ws.id)?.repos ?? []).reduce((n, r) => n + (r.nodes ?? 0), 0);
+    if (items > WHOLE_GRAPH_LIMIT) throw new ViewError(`This map has ${items.toLocaleString()} items, too many to draw at once. Draw around a class, method or file instead.`);
+    // graphify writes graph.html next to the graph it's given
+    const sub = path.join(dir, "all");
+    mkdirSync(sub, { recursive: true });
+    if (!existsSync(path.join(sub, "graph.json"))) copyFileSync(mapFile(ws.id), path.join(sub, "graph.json"));
+    return draw(["export", "html", "--graph", path.join(sub, "graph.json")], path.join(sub, "graph.html"));
+  }
+  // around
+  if (!q.trim()) throw new ViewError("Type the name of a class, method or file to draw around.");
+  const d = Math.min(3, Math.max(1, Math.round(depth) || 2));
+  const g = readMap(ws.id);
+  const { starts, suggestions } = findStarts(g, q);
+  if (!starts.length) throw new ViewError(`Nothing called "${q}" in the map.`, suggestions);
+  const key = safe(`${q.trim().toLowerCase()}-${d}`).slice(0, 80);
+  const sub = path.join(dir, `around-${key}`);
+  if (!existsSync(path.join(sub, "graph.html"))) {
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(path.join(sub, "graph.json"), JSON.stringify(around(g, starts.map((n) => n.id), d)));
+  }
+  return draw(["export", "html", "--graph", path.join(sub, "graph.json")], path.join(sub, "graph.html"));
 }
 
 /** Deletes a workspace's map files (the workspace itself is unchanged). */

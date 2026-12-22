@@ -91,9 +91,29 @@ import { DrawerComponent } from './panels.component';
               <div class="acts">
                 <button class="primary" (click)="svc.build(wsId, false)"><app-icon name="refresh-cw" /> Update now</button>
                 <button (click)="svc.build(wsId, true)" title="Read every file again instead of only the changed ones">Rebuild from scratch</button>
-                <a class="btn" [href]="pageUrl" target="_blank" rel="noopener" title="graphify's interactive picture of the map, in a new tab"><app-icon name="external-link" /> Open the map</a>
               </div>
               <p class="muted small">Only updates when you click. Claude reads it from your next message, and is told it may be out of date for files changed since.</p>
+
+              <h4 class="see">See the map</h4>
+              <form class="around" (submit)="$event.preventDefault(); openAround()">
+                <input [value]="q()" (input)="q.set($any($event.target).value)" placeholder="A class, method or file, e.g. ClaimsService"
+                  aria-label="Draw the map around this class, method or file" />
+                <select [value]="depth()" (change)="depth.set(+$any($event.target).value)" aria-label="How far around it">
+                  <option value="1">1 step around</option><option value="2">2 steps around</option><option value="3">3 steps around</option>
+                </select>
+                <button class="primary" type="submit" [disabled]="!q().trim()"><app-icon name="search" /> Draw around it</button>
+              </form>
+              <p class="muted small">What it calls, what calls it, and their neighbours, as a graph you can drag and zoom. Works on any size of map.</p>
+              <div class="acts">
+                @if (tooBig()) {
+                  <button disabled [title]="'This map has ' + items().toLocaleString() + ' items, too many to draw at once: draw around something instead'"><app-icon name="map" /> Whole map</button>
+                } @else {
+                  <a class="btn" [href]="viewUrl('graph')" target="_blank" rel="noopener" title="Everything in the map as one graph you can drag and zoom"><app-icon name="map" /> Whole map</a>
+                }
+                <a class="btn" [href]="viewUrl('flow')" target="_blank" rel="noopener" title="Diagrams of how calls flow through the code, section by section"><app-icon name="arrow-right-left" /> Call flow</a>
+                <a class="btn" [href]="viewUrl('tree')" target="_blank" rel="noopener" title="Folders and files as a tree you can fold, with each file's classes and methods"><app-icon name="folder" /> Folders and files</a>
+              </div>
+              <p class="muted small">Each opens in its own browser tab. The first time takes a moment to draw.</p>
             } @else {
               <h4>No map yet</h4>
               <p class="muted">Building reads every code file in {{ folderNames() }} once. It takes a few seconds for small repos and a few minutes for very large ones.</p>
@@ -130,6 +150,11 @@ import { DrawerComponent } from './panels.component';
     .log { max-height: 160px; overflow: auto; font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; color: var(--muted); white-space: pre-wrap; }
     table.repos { border-collapse: collapse; font-size: 13px; margin: 4px 0 8px; }
     .repos td { padding: 3px 14px 3px 0; }
+    h4.see { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .around { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+    .around input { flex: 1 1 260px; font: inherit; font-size: 13px; padding: 5px 9px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+    .around input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+    .around select { font: inherit; font-size: 13px; }
     .off { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
   `],
 })
@@ -149,7 +174,19 @@ export class CodeMapPanelComponent implements OnInit {
   status = computed(() => this.svc.status()[this.wsId]);
   build = computed(() => this.svc.builds()[this.wsId]);
   folderNames = computed(() => this.agent.roots().map((r) => r.label).join(' and ') || 'this workspace');
-  get pageUrl() { return `/api/workspaces/${encodeURIComponent(this.wsId)}/codemap/page`; }
+  // ---- views (pages graphify draws, opened in a browser tab) ----
+  q = signal('');
+  depth = signal(2);
+  /** Items in the map (the whole-map view only draws up to 5,000). */
+  items = computed(() => (this.status()?.meta?.repos ?? []).reduce((n, r) => n + (r.nodes ?? 0), 0));
+  tooBig = computed(() => this.items() > 5000);
+  viewUrl(kind: 'graph' | 'flow' | 'tree' | 'around', q = '', depth = 2) {
+    const base = `/api/workspaces/${encodeURIComponent(this.wsId)}/codemap/view/${kind}`;
+    return kind === 'around' ? `${base}?q=${encodeURIComponent(q)}&depth=${depth}` : base;
+  }
+  openAround() {
+    if (this.q().trim()) window.open(this.viewUrl('around', this.q().trim(), this.depth()), '_blank', 'noopener');
+  }
 
   ngOnInit() {
     this.svc.loadTool();
