@@ -20,3 +20,5 @@ logs/
 # Secrets, just in case
 .env
 .env.*
+# Your own characters (theme menu: Your characters)
+characters.json

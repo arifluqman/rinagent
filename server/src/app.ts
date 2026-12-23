@@ -21,6 +21,7 @@ import { findEditors, insideRoots, openInEditor } from "./editors.js";
 import { isPersona, voiceTokens } from "./persona.js";
 import { clearPerf, compareWithConsole, perfReport, perfSnapshot, recordClient, recordRequest, setLogsRoot } from "./perf.js";
 import { snapshot } from "./snapshots.js";
+import { CharacterError, deleteCharacter, draftCharacter, isCustomId, listCharacters, saveCharacter, setCharactersFile } from "./characters.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
@@ -59,6 +60,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   setMarksFile(path.join(path.dirname(configPath), "claude-commits.json"));
   setMapsRoot(path.join(path.dirname(configPath), "maps"));
   setLogsRoot(path.join(path.dirname(configPath), "logs"));
+  setCharactersFile(path.join(path.dirname(configPath), "characters.json"));
 
   async function rootStatus(ws: Workspace) {
     return Promise.all(
@@ -174,6 +176,32 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const line = (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
     line({ result: await repoChanges(r, (p) => line(p)) });
     res.end();
+  });
+
+  // ---- your own characters (themes + voices), next to the built-in Nightcord members ----
+  app.get("/api/characters", (_req, res) => res.json(listCharacters()));
+  app.put("/api/characters/:id", (req, res) => {
+    if (!isCustomId(req.params.id)) return void res.status(400).json({ error: "The Nightcord members are built in and can't be changed." });
+    try { res.json(saveCharacter({ ...req.body, id: req.params.id })); }
+    catch (err) { res.status(err instanceof CharacterError ? 400 : 500).json({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+  /** Import: checks a character file's contents and gives it a new id (so it never overwrites one of yours). */
+  app.post("/api/characters/import", (req, res) => {
+    try { res.json(saveCharacter({ ...req.body, id: undefined })); }
+    catch (err) { res.status(400).json({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+  app.delete("/api/characters/:id", (req, res) => {
+    if (!isCustomId(req.params.id) || !deleteCharacter(req.params.id)) return void res.status(404).json({ error: "No such character." });
+    // workspaces that used it go back to the theme menu's choice
+    let changed = false;
+    for (const w of config.workspaces) if (w.theme === req.params.id) { delete w.theme; changed = true; }
+    if (changed) saveConfig(config, configPath);
+    res.json({ ok: true, workspacesReset: changed });
+  });
+  /** Claude writes a character from a description (or revises one with feedback). Nothing is saved yet. */
+  app.post("/api/characters/draft", async (req, res) => {
+    try { res.json(await draftCharacter(req.body ?? {}, opts.claudeExecutable)); }
+    catch (err) { res.status(err instanceof CharacterError ? 400 : 500).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   // ---- performance log ----
@@ -441,6 +469,7 @@ ${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
     | { type: "autocompact"; tokens: number }
     | { type: "persona"; persona?: string; voiceLevel?: string }
     | { type: "map"; codeMap?: boolean }
+    | { type: "voice" }
     | ({ type: "answer"; id: string } & QuestionReply);
 
   const server = http.createServer(app);
@@ -524,6 +553,9 @@ ${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
           break;
         case "persona":
           session?.setPersona(msg.persona, msg.voiceLevel);
+          break;
+        case "voice": // one of your characters was edited
+          session?.refreshVoice();
           break;
         case "map": // the code map changed (built, updated, turned on or off)
           session?.refreshMap(msg.codeMap);

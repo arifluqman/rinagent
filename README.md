@@ -55,6 +55,11 @@ descriptions and lines are original, and member names are used only to say which
   A per-workspace leave-out list (`maps/<ws>/skip.json`) reaches graphify as a temporary `core.excludesFile` through
   `GIT_CONFIG_*` variables; builds can be stopped (the process tree is ended). Mediator handlers are linked to the code
   that creates their Query/Command (`addCqrsEdges`), from graphify's own `calls` and `generic_arg` edges.
+- **Your own characters** (`server/src/characters.ts`, `web/src/app/character-editor.component.ts`): themes + voices
+  beside the built-in Nightcord members, kept in `characters.json`. Claude writes one from a description (one Sonnet
+  request, no tools, no project settings); every character is checked (lengths, colours, WCAG contrast fixes) before
+  it's saved or used. Theme ids are `c-…`; the voice prompt, reactions, working phrases, notifications, review and
+  background pattern all come from the character.
 - **Performance log** (`server/src/perf.ts`): a `TurnTimer` per reply (prepare, Undo snapshot, Claude Code start,
   first output, Claude's time, hooks, waiting for approvals, wrap-up), request timings by route, page timings
   (`POST /api/perf/client`), and a side-by-side run of the console (`claude -p --output-format stream-json`) against

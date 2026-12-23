@@ -4,7 +4,7 @@ import { NgZone, computed, signal } from '@angular/core';
 import { Observable } from 'rxjs';
 import type { ThemeService } from './theme.service';
 import type { PromptImage } from './images';
-import { REACTIONS, ReactionKind, isTestCommand } from './nightcord';
+import { ReactionKind, isTestCommand } from './nightcord';
 import { rootColor } from './colors';
 import {
   AlwaysOption, ContextSize, Entry, FileHit, FileStatus, PermissionMode, RootChanges, RootStatus, SessionSummary, isOpen,
@@ -102,7 +102,8 @@ export class WorkspaceSession {
   private react(kind: ReactionKind) {
     const id = this.deps.theme.flair();
     if (!id || this.replaying) return;
-    this.push({ kind: 'reaction', text: REACTIONS[id as keyof typeof REACTIONS][kind], emoji: this.deps.theme.current().emoji });
+    const text = this.deps.theme.extras(id)?.reactions[kind];
+    if (text) this.push({ kind: 'reaction', text, emoji: this.deps.theme.current().emoji });
   }
   readonly refreshingFiles = signal(false);
   private statusTimer?: ReturnType<typeof setTimeout>;
@@ -164,6 +165,9 @@ export class WorkspaceSession {
     this.deps.http.get(`/api/workspaces/${workspaceId}/files`, { params: { q: '' } }).subscribe({ complete: () => this.loadFileStatus() });
     this.openSocket();
   }
+
+  /** One of your characters changed: Claude picks up the new voice (if it uses it) from the next message. */
+  refreshVoice() { this.send({ type: 'voice' }); }
 
   /** Try again now instead of waiting. */
   retryNow() { if (!this.closed && !this.connected()) { clearTimeout(this.retryTimer); this.openSocket(); } }

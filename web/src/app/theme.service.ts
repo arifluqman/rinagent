@@ -1,5 +1,10 @@
 import { Injectable, computed, effect, signal } from '@angular/core';
-import { DEFAULT_THEME, THEMES, Theme, ThemeId, themeVars } from './themes';
+import { DEFAULT_THEME, THEMES, Theme, themeVars } from './themes';
+import { Character, CharacterExtras, builtinExtras, isBuiltin, toTheme } from './characters';
+
+/** A theme's id: a Nightcord member, or "c-…" for one of your own characters. */
+type ThemeId = string;
+const CHARS_KEY = 'rinagent.characters';
 import { EDITOR_SETTINGS, EditorId, EditorSetting } from './editor';
 
 const KEY = 'rinagent.theme';
@@ -57,14 +62,38 @@ function write(key: string, value: string) {
 /** Holds the chosen theme, applies its colours to the page and remembers it in this browser. */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
+  /** The four built-in Nightcord members (always there; can't be edited or deleted). */
   readonly themes = THEMES;
+  /** Your own characters (characters.json on the server; cached here so a custom theme shows at once on start). */
+  readonly custom = signal<Character[]>(readCharacters());
+  /** Every theme: the Nightcord members, then yours. */
+  readonly all = computed<Theme[]>(() => [...THEMES, ...this.custom().map(toTheme)]);
+  byId(id: string | null | undefined): Theme | undefined { return id ? this.all().find((t) => t.id === id) : undefined; }
+  character(id: string | null | undefined): Character | undefined { return id ? this.custom().find((c) => c.id === id) : undefined; }
+  /** A theme's touches (greeting, reactions, working phrases…), built-in or yours. */
+  extras(id: string | null | undefined): CharacterExtras | undefined {
+    if (!id) return undefined;
+    return isBuiltin(id) ? builtinExtras(id) : this.character(id)?.extras;
+  }
+  /** Fetches your characters from the server (on start, and after a change). */
+  async loadCharacters() {
+    try {
+      const r = await fetch('/api/characters', { cache: 'no-store' });
+      if (!r.ok) return;
+      const list = (await r.json()) as Character[];
+      this.custom.set(list);
+      try { localStorage.setItem(CHARS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+      // a theme that no longer exists (deleted elsewhere): back to the default
+      if (!this.byId(this.id())) this.id.set(DEFAULT_THEME);
+    } catch { /* offline: keep the cached list */ }
+  }
   /** The theme menu's choice: used by every workspace that doesn't have its own. */
   readonly id = signal<ThemeId>(this.load());
   /** The open workspace's own theme, if it has one (set by AgentService when you switch tabs). */
   readonly override = signal<ThemeId | null>(null);
   /** The theme on screen now. */
   readonly effective = computed<ThemeId>(() => this.override() ?? this.id());
-  readonly current = computed<Theme>(() => THEMES.find((t) => t.id === this.effective())!);
+  readonly current = computed<Theme>(() => this.byId(this.effective()) ?? this.byId(this.id()) ?? THEMES[0]);
   readonly font = signal<FontMode>(read(FONT_KEY, ['sans', 'mono'] as const, 'sans'));
   readonly diffMode = signal<DiffMode>(read(DIFF_KEY, ['unified', 'split'] as const, 'unified'));
   /** Changes panel: show each file's full path ('full') or just its name ('name'). */
@@ -126,6 +155,7 @@ export class ThemeService {
     effect(() => write(VOICE_KEY, this.voice()));
     effect(() => write(VOICE_LEVEL_KEY, this.voiceLevel()));
     effect(() => write(KEY, this.id()));
+    void this.loadCharacters();
   }
 
   /** Shows a workspace's own theme (or the theme menu's, with null), crossfading when it changes. */
@@ -170,7 +200,7 @@ export class ThemeService {
   private load(): ThemeId {
     try {
       const saved = localStorage.getItem(KEY) as ThemeId | null;
-      if (saved && THEMES.some((t) => t.id === saved)) return saved;
+      if (saved && (THEMES.some((t) => t.id === saved) || readCharacters().some((c) => c.id === saved))) return saved;
     } catch { /* ignore */ }
     return DEFAULT_THEME;
   }
@@ -182,4 +212,8 @@ function crossfade(change: () => void) {
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (doc.startViewTransition && !reduce) doc.startViewTransition(change);
   else change();
+}
+
+function readCharacters(): Character[] {
+  try { const raw = localStorage.getItem(CHARS_KEY); const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v : []; } catch { return []; }
 }

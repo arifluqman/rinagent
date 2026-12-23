@@ -329,7 +329,8 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
   /** Sends the review request as a normal message, then gets out of the way (a docked panel stays). */
   askReview() {
     const t = this.theme.current();
-    this.agent.prompt({ text: reviewPrompt(t.id, t.name) });
+    const r = this.theme.extras(t.id)?.review;
+    if (r) this.agent.prompt({ text: reviewPrompt(r, t.name) });
     if (this.theme.dock() !== 'dock') this.closed.emit();
   }
   abs(r: RootChanges, rel: string) { return joinPath(r.path, rel); }

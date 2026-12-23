@@ -5,7 +5,10 @@
  * Additions stay green and deletions stay red in every theme.
  */
 export interface Theme {
-  id: ThemeId;
+  /** A Nightcord member's id, or "c-…" for one of your own characters. */
+  id: string;
+  /** One of your own characters (can be edited and deleted), not a built-in member. */
+  custom?: boolean;
   name: string;
   emoji: string;
   /** Official image colour from Project SEKAI. */

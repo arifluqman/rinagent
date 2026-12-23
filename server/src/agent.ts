@@ -286,6 +286,13 @@ export class AgentSession {
     else this.closeSession();
   }
 
+  /** A character was edited: if Claude speaks as one now, reopen (same conversation) so the next message has the new voice. */
+  refreshVoice() {
+    if (!this.persona || !this.q) return;
+    if (this.turn) this.personaChanged = true;
+    else this.closeSession();
+  }
+
   /**
    * The code map was built, updated or turned on/off: if what Claude would be told changed, reopen the
    * conversation (same session, resumed) so the next message carries the new note, like a voice change does.

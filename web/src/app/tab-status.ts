@@ -3,7 +3,6 @@ import type { WorkspaceSession } from './session';
 import { AgentService } from './agent.service';
 import { ThemeService } from './theme.service';
 import { desktop } from './desktop';
-import { NOTIFY } from './nightcord';
 
 export type TabState = 'idle' | 'working' | 'needs-you' | 'done' | 'error' | 'disconnected';
 
@@ -67,8 +66,8 @@ export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<
       if (prev === undefined || prev === now) continue;
       untracked(() => {
         // In that tab's own voice (its workspace's theme), not the one on screen.
-        const id = theme.flairFor(agent.workspaceThemes()[s.workspaceId]) as keyof typeof NOTIFY | '';
-        const v = id ? NOTIFY[id] : undefined;
+        const id = theme.flairFor(agent.workspaceThemes()[s.workspaceId]);
+        const v = id ? theme.extras(id)?.notify : undefined;
         const emoji = theme.themes.find((x) => x.id === id)?.emoji ?? '';
         const title = (line: string | undefined, plain: string) => (line ? `${emoji} ${line}` : plain);
         const name = nameOf(s.workspaceId);

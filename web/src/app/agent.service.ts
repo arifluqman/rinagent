@@ -1,4 +1,5 @@
-import type { ThemeId } from './themes';
+/** A theme's id: a Nightcord member, or "c-…" for one of your own characters. */
+type ThemeId = string;
 import { Injectable, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
 import { WorkspaceSession } from './session';
 import { ThemeService } from './theme.service';
@@ -126,6 +127,8 @@ export class AgentService {
   readonly reconnect = computed(() => this.active()?.reconnect() ?? null);
   readonly reconnected = computed(() => this.active()?.reconnected() ?? false);
   retryNow() { this.active()?.retryNow(); }
+  /** After editing a character: every tab picks up the new voice. */
+  refreshVoices() { for (const s of this.tabs()) s.refreshVoice(); }
   readonly roots = computed(() => this.active()?.roots() ?? []);
   readonly busy = computed(() => this.active()?.busy() ?? false);
   readonly starting = computed(() => this.active()?.starting() ?? null);

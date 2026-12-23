@@ -7,6 +7,7 @@ import { AgentService, CommitNote, Entry, ImpactKind, MODE_NAMES, PermissionMode
 import { Command, CommandBoxComponent } from './command-box.component';
 import { SettingsPanelComponent } from './settings.component';
 import { PerfPanelComponent } from './perf-panel.component';
+import { CharacterEditorComponent } from './character-editor.component';
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { SessionState, WorkspaceSession } from './session';
@@ -39,7 +40,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, TipDirective, LoadingComponent, CommandBoxComponent, SettingsPanelComponent, PerfPanelComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, TipDirective, LoadingComponent, CommandBoxComponent, SettingsPanelComponent, PerfPanelComponent, CharacterEditorComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -110,8 +111,12 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @if (twentyFive()) {
         <span class="tf" [title]="twentyFiveLine()" aria-label="It's 25:00">🕐 25:00</span>
       }
-      <app-theme-picker (settings)="panel.set('settings')" />
+      <app-theme-picker (settings)="panel.set('settings')" (editCharacter)="characterEdit.set({ id: $event })" />
     </header>
+
+    @if (characterEdit(); as ce) {
+      <app-character-editor [id]="ce.id" (closed)="characterEdit.set(null)" />
+    }
 
     @if (cmdOpen()) {
       <app-command-box [commands]="commands()" [searchFiles]="findFiles" [seed]="takeSeed" (mention)="composer?.insert($event)" (closed)="cmdOpen.set(false)" />
@@ -913,7 +918,7 @@ export class AppComponent {
   isFound = (id: string) => !!(this.opener.found() as Record<string, boolean> | null)?.[id];
   /** The logo's gradient: each member's accent colour, in Nightcord order. */
   readonly logoGradient = `linear-gradient(90deg, ${(['kanade', 'mafuyu', 'ena', 'mizuki'] as const)
-    .map((id) => THEMES.find((t) => t.id === id)!.colors.accent).join(', ')})`;
+    .map((id) => (this.theme.byId(id) ?? THEMES[0]).colors.accent).join(', ')})`;
   /** "D:\\work\\app\\x.ts" → "x.ts" */
   baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
   workspaces = signal<Workspace[]>([]);
@@ -1068,6 +1073,9 @@ export class AppComponent {
   private connTick = signal(Date.now());
   reconnectSecs(at: number) { return Math.max(0, Math.ceil((at - this.connTick()) / 1000)); }
 
+  /** The character editor: a character's id, or null for a new one. */
+  characterEdit = signal<{ id: string | null } | null>(null);
+
   // ---- Ctrl+K: one box to go anywhere or do anything ----
   cmdOpen = signal(false);
   private cmdSessions = signal<SessionSummary[]>([]);
@@ -1119,11 +1127,12 @@ export class AppComponent {
     }
     act('newws', 'New workspace…', 'plus', () => this.editing.set(''));
     act('focus', this.theme.focus() ? 'Leave focus mode' : 'Focus mode', 'panel-right', () => this.theme.focus.set(!this.theme.focus()), { key: 'Ctrl+Shift+F' });
+    act('newchar', 'New character (theme and voice)…', 'plus', () => this.characterEdit.set({ id: null }), { keywords: 'theme voice persona custom create' });
     act('settings', 'Settings', 'settings', () => this.panel.set('settings'), { keywords: 'preferences options notifications sound editor voice' });
     act('perf', 'Performance report', 'zap', () => this.panel.set('perf'), { keywords: 'speed slow timing log benchmark compare console' });
     act('help', 'Help', 'circle-help', () => this.panel.set('help'), { keywords: 'guide how' });
     const own = ws ? this.agent.workspaceThemes()[ws] : undefined;
-    for (const t of this.theme.themes) if (t.id !== this.theme.id()) {
+    for (const t of this.theme.all()) if (t.id !== this.theme.id()) {
       out.push({ id: 'theme:' + t.id, group: 'Theme', label: `${t.emoji} ${t.name}`, icon: 'palette', keywords: 'theme colour color',
         run: () => (ws && own ? this.agent.setWorkspaceTheme(ws, t.id) : this.theme.set(t.id)) });
     }
@@ -1494,12 +1503,12 @@ export class AppComponent {
   tabState = setupTabStatus((id) => this.tabName(id));
 
   /** Empty conversation: a greeting (in the member's manner with the voice on) over a faint pattern of her motif. */
-  greeting = computed(() => GREETING[(this.theme.persona() || 'normal') as keyof typeof GREETING]);
-  motifBg = computed(() => motif(this.theme.id(), this.theme.current().colors.accent));
+  greeting = computed(() => this.theme.extras(this.theme.persona())?.greeting ?? GREETING.normal);
+  motifBg = computed(() => motif(this.theme.extras(this.theme.current().id)?.motif ?? 'sparkles', this.theme.current().colors.accent));
 
   /** 25:00 (1 AM): a pill in the header, and once a night a line from the member when the voice is on. */
   twentyFive = computed(() => { this.agent.now(); return isTwentyFive(); });
-  twentyFiveLine = computed(() => TWENTY_FIVE[(this.theme.persona() || 'normal') as keyof typeof TWENTY_FIVE]);
+  twentyFiveLine = computed(() => this.theme.extras(this.theme.persona())?.twentyFive ?? TWENTY_FIVE.normal);
   private nightDismissed = signal(readNightKey());
   nightNote = computed(() => {
     if (!this.twentyFive() || !this.theme.persona() || this.nightDismissed() === nightKey()) return '';
@@ -1515,7 +1524,7 @@ export class AppComponent {
     const w = this.working();
     const id = this.theme.flair();
     const who = id ? `${this.theme.current().emoji} ${this.theme.current().name}` : 'Claude';
-    return `${who} is ${STATUS_VERB[(id || 'normal') as keyof typeof STATUS_VERB]}${w.time ? ` · ${w.time}` : ''}`;
+    return `${who} is ${this.theme.extras(id)?.statusVerb ?? STATUS_VERB.normal}${w.time ? ` · ${w.time}` : ''}`;
   });
 
   /** The "✻ Working…" line: a phrase that changes every few seconds (in the voice's manner when it's on), and the time so far. */
@@ -1529,7 +1538,7 @@ export class AppComponent {
     const secs = this.busyTick();
     const startup = this.startingShown();
     if (startup) return { phrase: startup === 'claude' ? 'Starting Claude Code…' : 'Getting ready (noting your files for Undo)…', time: secs >= 3 ? elapsed(secs) : '' };
-    const list = WORKING_PHRASES[(this.theme.flair() || 'normal') as keyof typeof WORKING_PHRASES];
+    const list = this.theme.extras(this.theme.flair())?.working ?? WORKING_PHRASES.normal;
     const step = Math.floor((secs * 1000) / PHRASE_EVERY_MS);
     let order = this.phraseOrders.get(list.length);
     if (!order) this.phraseOrders.set(list.length, (order = shuffle([...list.keys()])));

@@ -703,6 +703,32 @@ Claude works, approval and question cards glow briefly when they appear, and the
 
 ---
 
+### Your own characters
+
+Under the four Nightcord members, the theme menu has a second list, **Your characters**. The Nightcord members are built
+in: they're always there and can't be changed or deleted. Your characters you can add, edit and delete freely.
+
+1. **New character…** (in the theme menu, or **Ctrl + K** → *New character*).
+2. Say **who it is**: a character from a game, show or book ("Hatsune Miku, Vocaloid"), or your own ("a sleepy cat who
+   loves tidy code"). Optionally add notes ("green accents", "keep the voice light") and **Start from** a Nightcord
+   member's colours.
+3. **Ask Claude to write it.** In about 20–40 seconds (a few cents, on Sonnet, with no access to your files) Claude writes
+   the whole set: colours (page, panels, text, accent, success / warning / error, your two repo colours, code colours),
+   the voice (how they talk, example lines), and the little touches (greeting, working phrases, footer word, reactions,
+   notification titles, the 25:00 line, how their review sounds, a background pattern).
+4. Check it in the **preview**, drawn in its own colours. **Ask Claude to change it** ("warmer colours", "less dramatic",
+   "more food jokes"), or edit any field yourself; the preview follows. The voice's size per message is shown.
+5. **Save** (with **Use it now** ticked, it becomes your theme straight away, or this workspace's if it has its own).
+
+Rules, the same as for the Nightcord members: no artwork, only colours and an emoji; for a real character Claude
+describes the personality in its own words, without quoting their lines or songs; and the voice only colours Claude's
+chat, never code, commands or warnings. Themes are dark (the app is designed for it), and RinAgent lightens any colour
+that would be hard to read.
+
+Each character card has **✏ Edit** and **🗑 Delete**. Deleting one that a workspace uses puts that workspace back on the
+theme menu's choice. **Export** (in the editor) saves a character as a small `.json` file; **Import…** in the theme menu
+adds one, so you can share characters. They're kept in `characters.json` next to `workspaces.json`.
+
 ## 12. Keyboard shortcuts
 
 | Keys | Does |

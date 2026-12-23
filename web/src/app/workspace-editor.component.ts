@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { AgentService, WorkspaceConfig, WorkspaceRoot } from './agent.service';
 import { IconComponent } from './icon.component';
 import { FolderPickerComponent } from './folder-picker.component';
-import { THEMES } from './themes';
+import { ThemeService } from './theme.service';
 import { COLOR_EMOJI, COLOR_HEX, COLOR_NAMES, rootColor } from './colors';
 import { desktop } from './desktop';
 import { LoadingComponent } from './loading.component';
@@ -39,7 +39,7 @@ import { LoadingComponent } from './loading.component';
         <label class="row">Theme
           <select [(ngModel)]="model.theme" aria-label="Theme for this workspace">
             <option [ngValue]="undefined">Default (the theme menu's choice)</option>
-            @for (th of themes; track th.id) { <option [ngValue]="th.id">{{ th.emoji }} {{ th.name }}</option> }
+            @for (th of themes(); track th.id) { <option [ngValue]="th.id">{{ th.emoji }} {{ th.name }}</option> }
           </select>
           <span class="hint">This {{ model.task ? 'task' : 'workspace' }} always looks like this, and Claude talks like this member here when Claude's voice is on.</span>
         </label>
@@ -174,7 +174,7 @@ export class WorkspaceEditorComponent implements OnInit {
   hex = COLOR_HEX;
   emoji = COLOR_EMOJI;
   chipColor = rootColor;
-  themes = THEMES;
+  themes = inject(ThemeService).all;
 
   ngOnInit() {
     if (this.workspaceId) {

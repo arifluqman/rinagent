@@ -4,12 +4,16 @@ import { Theme } from './themes';
 import { EDITORS, editorName } from './editor';
 import { AgentService } from './agent.service';
 import { HttpClient } from '@angular/common/http';
+import { NgTemplateOutlet } from '@angular/common';
+import { IconComponent } from './icon.component';
+import { TipDirective } from './tip.directive';
 import type { VoiceLevel } from './theme.service';
 
-/** Header button + menu for choosing one of the four Nightcord themes. Each option previews code in its own colours. */
+/** Header button + menu for choosing a theme: the four Nightcord members, then your own characters. Each previews code in its own colours. */
 @Component({
   selector: 'app-theme-picker',
   standalone: true,
+  imports: [NgTemplateOutlet, IconComponent, TipDirective],
   template: `
     <button class="trigger" (click)="open.set(!open())" [attr.aria-expanded]="open()" title="Theme and appearance">
       <span class="emoji">{{ theme.current().emoji }}</span>{{ theme.current().name }}
@@ -91,7 +95,28 @@ import type { VoiceLevel } from './theme.service';
           </div>
         }
         <div role="listbox" aria-label="Theme" class="list">
-        @for (t of theme.themes; track t.id) {
+        <div class="sec">Nightcord at 25:00</div>
+        @for (t of theme.themes; track t.id) { <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" /> }
+        <div class="sec">Your characters</div>
+        @for (t of mine(); track t.id) {
+          <div class="mine">
+            <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" />
+            <div class="acts">
+              <button class="ic" (click)="open.set(false); editCharacter.emit(t.id)" [attr.aria-label]="'Edit ' + t.name" tip="Edit (or ask Claude to change it)"><app-icon name="pencil" /></button>
+              <button class="ic" (click)="remove(t)" [attr.aria-label]="'Delete ' + t.name" tip="Delete this character"><app-icon name="trash-2" /></button>
+            </div>
+          </div>
+        } @empty {
+          <p class="none">Describe any character, from a game, a show, a book or your own, and Claude writes their colours and voice.</p>
+        }
+        <div class="mine-acts">
+          <button (click)="open.set(false); editCharacter.emit(null)"><app-icon name="plus" /> New character…</button>
+          <button (click)="file.click()" tip="Add a character from a file someone exported"><app-icon name="file" /> Import…</button>
+          <input #file type="file" accept=".json,application/json" hidden (change)="importFile(file)" />
+        </div>
+        @if (importError()) { <p class="err" role="alert">{{ importError() }}</p> }
+        </div>
+        <ng-template #opt let-t>
           <button role="option" class="opt" [attr.aria-selected]="t.id === theme.effective()" [class.on]="t.id === theme.effective()"
             [style.--c-accent]="t.colors.accent" (click)="choose(t)">
             <div class="row">
@@ -111,13 +136,21 @@ import type { VoiceLevel } from './theme.service';
 <span [style.color]="t.colors.syntax.keyword">const</span> song<span>: </span><span [style.color]="t.colors.syntax.type">Song</span> = <span [style.color]="t.colors.syntax.function">compose</span>(<span [style.color]="t.colors.syntax.string">"Untitled"</span>, <span [style.color]="t.colors.syntax.number">25</span>);
 <span [style.color]="t.colors.green">+ added</span>  <span [style.color]="t.colors.red">− removed</span></pre>
           </button>
-        }
-        </div>
+        </ng-template>
       </div>
     }
   `,
   styles: [`
     :host { position: relative; }
+    .sec { font-size: 11.5px; color: var(--muted); padding: 8px 6px 2px; }
+    .mine { position: relative; }
+    .mine .acts { position: absolute; top: 8px; right: 34px; display: flex; gap: 2px; }
+    .mine .ic { border: none; background: var(--panel); padding: 3px 4px; border-radius: 5px; color: var(--muted); }
+    .mine .ic:hover { color: var(--text); background: var(--panel-2); }
+    .mine-acts { display: flex; gap: 6px; padding: 4px 4px 6px; }
+    .mine-acts button { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
+    .none { font-size: 12px; color: var(--muted); margin: 2px 6px 6px; line-height: 1.45; }
+    .err { font-size: 12px; color: var(--red); margin: 0 6px 6px; }
     .trigger { display: inline-flex; gap: 6px; align-items: center; }
     .emoji { font-size: 15px; line-height: 1; }
     .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 380px; padding: 6px; display: flex; flex-direction: column; gap: 6px;
@@ -161,6 +194,31 @@ import type { VoiceLevel } from './theme.service';
 export class ThemePickerComponent {
   /** "All settings": open the Settings page. */
   @Output() settings = new EventEmitter<void>();
+  /** Edit one of your characters (its id), or make a new one (null). */
+  @Output() editCharacter = new EventEmitter<string | null>();
+  mine = computed(() => this.theme.all().filter((t) => t.custom));
+  importError = signal('');
+  async remove(t: Theme) {
+    if (!confirm(`Delete ${t.emoji} ${t.name}? Workspaces using it go back to the theme menu's choice.`)) return;
+    await fetch(`/api/characters/${encodeURIComponent(t.id)}`, { method: 'DELETE' }).catch(() => undefined);
+    this.agent.workspaceThemes.update((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== t.id)));
+    if (this.theme.id() === t.id) this.theme.set('kanade');
+    await this.theme.loadCharacters();
+    this.agent.refreshVoices();
+  }
+  async importFile(input: HTMLInputElement) {
+    this.importError.set('');
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const body = JSON.parse(await f.text());
+      const r = await fetch('/api/characters/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j?.error ?? `HTTP ${r.status}`);
+      await this.theme.loadCharacters();
+    } catch (e) { this.importError.set(`Couldn't import it: ${e instanceof Error ? e.message : String(e)}`); }
+  }
   editors = EDITORS;
 
   /** Voice strength: what each level does, and a rough idea of the tokens it adds. */

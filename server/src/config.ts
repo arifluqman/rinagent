@@ -7,10 +7,11 @@ import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 export const COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "brown", "grey"] as const;
 export type ColorName = (typeof COLORS)[number];
 const asColor = (v: unknown): ColorName | undefined => (COLORS.includes(v as ColorName) ? (v as ColorName) : undefined);
-/** The page's themes (one per Nightcord member). */
+/** The page's themes: the four Nightcord members (built in), or one of your own characters ("c-…", characters.json). */
 export const THEME_IDS = ["kanade", "mafuyu", "ena", "mizuki"] as const;
-export type ThemeId = (typeof THEME_IDS)[number];
-const asTheme = (v: unknown): ThemeId | undefined => (THEME_IDS.includes(v as ThemeId) ? (v as ThemeId) : undefined);
+export type ThemeId = string;
+const asTheme = (v: unknown): ThemeId | undefined =>
+  (THEME_IDS as readonly string[]).includes(v as string) || (typeof v === "string" && /^c-[a-z0-9-]{2,48}$/.test(v)) ? (v as string) : undefined;
 
 export interface WorkspaceRoot {
   /** Short prefix used in @-mentions, e.g. "fe" → @fe:src/app/app.ts */

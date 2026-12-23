@@ -11,6 +11,8 @@ interface Persona {
   examples: string[];
 }
 
+import { getCharacter } from "./characters.js";
+
 export const PERSONAS: Record<"kanade" | "mafuyu" | "ena" | "mizuki", Persona> = {
   kanade: {
     who: "Kanade, a quiet composer who works through the night and wants, more than anything, to help.",
@@ -76,7 +78,13 @@ export const PERSONAS: Record<"kanade" | "mafuyu" | "ena" | "mizuki", Persona> =
   },
 };
 
-export type PersonaId = keyof typeof PERSONAS;
+/** A Nightcord member, or one of your own characters ("c-…"). */
+export type PersonaId = string;
+function personaOf(id: string): Persona | undefined {
+  if (Object.hasOwn(PERSONAS, id)) return PERSONAS[id as keyof typeof PERSONAS];
+  const c = getCharacter(id);
+  return c ? { who: c.persona.who, style: c.persona.style, examples: c.persona.examples } : undefined;
+}
 
 /** How strong the voice is (theme menu). */
 export const VOICE_LEVELS = ["light", "normal", "strong"] as const;
@@ -101,13 +109,13 @@ const INTENSITY: Record<VoiceLevel, string> = {
 };
 
 export function isPersona(v: unknown): v is PersonaId {
-  return typeof v === "string" && Object.hasOwn(PERSONAS, v);
+  return typeof v === "string" && !!personaOf(v);
 }
 
 /** Text added to Claude's instructions when a voice is on. */
 export function personaPrompt(id: PersonaId | undefined, level: VoiceLevel = "normal"): string {
-  if (!id) return "";
-  const p = PERSONAS[id];
+  const p = id ? personaOf(id) : undefined;
+  if (!p) return "";
   // Light needs fewer examples to get the idea across; the others get them all.
   const examples = level === "light" ? p.examples.slice(0, 2) : p.examples;
   return `
