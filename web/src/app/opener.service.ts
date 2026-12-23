@@ -26,6 +26,14 @@ export class OpenerService {
   /** A short message after a failed open (shown for a few seconds). */
   readonly message = signal('');
   private messageTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * While a file is on its way to an editor: "Opening claims.service.ts in Visual Studio" (sent: false), then
+   * "Sent to Visual Studio" for a few seconds, since an IDE can take a while to appear. `again`: clicked again meanwhile.
+   */
+  readonly launching = signal<{ editor: string; file: string; since: number; sent: boolean; again?: boolean; quick?: boolean } | null>(null);
+  private launchTimer?: ReturnType<typeof setTimeout>;
+  /** editor|file → when it was sent, so a second click while the IDE starts doesn't open it twice. */
+  private recent = new Map<string, number>();
 
   open(file: string, line?: number) {
     if (!this.enabled()) return;
@@ -58,12 +66,38 @@ export class OpenerService {
   }
 
   private launch(editor: EditorId, file: string, line?: number) {
-    if (EDITORS.find((e) => e.id === editor)?.via === 'link') return openInEditor(editor, file, line);
+    const name = editorName(editor), short = file.split(/[\\/]/).pop() ?? file;
+    const key = `${editor}|${file.toLowerCase()}`, at = this.recent.get(key);
+    // Clicked again while it's still on its way: say so instead of opening it twice.
+    if (at && Date.now() - at < 15_000) {
+      const cur = this.launching();
+      this.showLaunch({ editor: name, file: short, since: cur?.since ?? at, sent: cur?.sent ?? true, again: true }, cur?.sent === false ? 0 : 5000);
+      return;
+    }
+    this.recent.set(key, Date.now());
+    if (EDITORS.find((e) => e.id === editor)?.via === 'link') {
+      openInEditor(editor, file, line);
+      this.showLaunch({ editor: name, file: short, since: Date.now(), sent: true, quick: true }, 3500);
+      return;
+    }
     const id = this.agent.currentWorkspaceId();
     if (!id) return;
+    this.showLaunch({ editor: name, file: short, since: Date.now(), sent: false }, 0);
     this.http.post(`/api/workspaces/${id}/open`, { editor, file, line }).subscribe({
-      error: (err) => this.say(`Couldn't open it in ${editorName(editor)}: ${err?.error?.error ?? err?.message ?? 'unknown error'}`),
+      next: () => this.showLaunch({ ...this.launching()!, editor: name, file: short, sent: true, again: false }, 6000),
+      error: (err) => {
+        this.recent.delete(key);
+        this.launching.set(null);
+        this.say(`Couldn't open it in ${name}: ${err?.error?.error ?? err?.message ?? 'unknown error'}`);
+      },
     });
+  }
+
+  /** Shows the "Opening…" note; hides it after `ms` (0: until replaced). */
+  private showLaunch(v: NonNullable<ReturnType<typeof this.launching>>, ms: number) {
+    clearTimeout(this.launchTimer);
+    this.launching.set(v);
+    if (ms) this.launchTimer = setTimeout(() => this.launching.set(null), ms);
   }
 
   private say(text: string) {

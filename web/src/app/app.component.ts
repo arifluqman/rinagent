@@ -211,6 +211,16 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       </div>
     }
     @if (opener.message(); as m) { <div class="open-msg" role="alert">{{ m }}</div> }
+    @else if (opener.launching(); as l) {
+      <div class="open-note" role="status">
+        @if (!l.sent) {
+          <app-loading [label]="(l.again ? 'Still opening ' : 'Opening ') + l.file + ' in ' + l.editor" [since]="l.since" />
+        } @else {
+          <app-icon name="external-link" />
+          <span>{{ l.again ? 'Already sent to ' + l.editor + '. It can take a few seconds to appear.' : 'Sent to ' + l.editor + (l.quick ? '.' : '. It can take a few seconds to appear.') }}</span>
+        }
+      </div>
+    }
     @if (nightNote(); as n) {
       <div class="night" role="status">
         <span>{{ n }}</span>
@@ -632,6 +642,10 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .pick-foot .muted { flex: 1; }
     .open-msg { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 31; padding: 8px 14px; border-radius: 8px;
       background: var(--panel); border: 1px solid var(--red); color: var(--text); font-size: 13px; max-width: 90vw; }
+    .open-note { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 31; padding: 7px 14px; border-radius: 8px;
+      background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); color: var(--text); font-size: 13px;
+      max-width: 90vw; display: flex; align-items: center; gap: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+    .open-note app-icon { color: var(--accent); }
     .wtabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: thin; flex: 0 1 auto; padding: 2px 0; }
     .wtab { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border-radius: 8px; cursor: pointer;
       border: 1px solid var(--border); background: transparent; color: var(--muted); white-space: nowrap; font-size: 13px;
@@ -1214,8 +1228,12 @@ export class AppComponent {
   private busySince = 0;
   /** This run's shuffled phrase order, per list length (so a voice change mid-run still never repeats back to back). */
   private phraseOrders = new Map<number, number[]>();
+  /** The start-up step, once it has taken long enough to notice (so a quick one doesn't flash past). */
+  private startingShown = signal<'snapshot' | 'claude' | null>(null);
   working = computed(() => {
     const secs = this.busyTick();
+    const startup = this.startingShown();
+    if (startup) return { phrase: startup === 'claude' ? 'Starting Claude Code…' : 'Getting ready (noting your files for Undo)…', time: secs >= 3 ? elapsed(secs) : '' };
     const list = WORKING_PHRASES[(this.theme.flair() || 'normal') as keyof typeof WORKING_PHRASES];
     const step = Math.floor((secs * 1000) / PHRASE_EVERY_MS);
     let order = this.phraseOrders.get(list.length);
@@ -1240,6 +1258,13 @@ export class AppComponent {
       this.busyTick.set(0);
       const timer = setInterval(() => this.busyTick.set(Math.floor((Date.now() - this.busySince) / 1000)), 1000);
       onCleanup(() => clearInterval(timer));
+    });
+    effect((onCleanup) => {
+      const step = this.agent.starting();
+      if (!step) { this.startingShown.set(null); return; }
+      if (untracked(() => this.startingShown())) { this.startingShown.set(step); return; } // already showing: switch at once
+      const t = setTimeout(() => this.startingShown.set(step), 600);
+      onCleanup(() => clearTimeout(t));
     });
     this.checkServer();
     this.restoreTabs();

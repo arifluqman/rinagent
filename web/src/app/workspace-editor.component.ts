@@ -6,16 +6,20 @@ import { FolderPickerComponent } from './folder-picker.component';
 import { THEMES } from './themes';
 import { COLOR_EMOJI, COLOR_HEX, COLOR_NAMES, rootColor } from './colors';
 import { desktop } from './desktop';
+import { LoadingComponent } from './loading.component';
 
 /** Create or edit a workspace: name + the folders Claude may work in (e.g. frontend and backend). */
 @Component({
   selector: 'app-workspace-editor',
   standalone: true,
-  imports: [FormsModule, FolderPickerComponent, IconComponent],
+  imports: [FormsModule, FolderPickerComponent, IconComponent, LoadingComponent],
   template: `
     <div class="backdrop">
       <div class="dialog">
-        <h3>{{ model.id ? 'Edit workspace' : 'New workspace' }}</h3>
+        <h3>{{ workspaceId ? 'Edit workspace' : 'New workspace' }}</h3>
+        @if (loadingWs()) {
+          <div class="ws-loading"><app-loading label="Loading the workspace" /></div>
+        } @else {
 
         <label class="row">Name <input [(ngModel)]="model.name" placeholder="e.g. Billing Portal" /></label>
 
@@ -85,13 +89,18 @@ import { desktop } from './desktop';
         }
 
         @if (error()) { <div class="error">{{ error() }}</div> }
+        }
 
         <div class="actions">
-          @if (model.id) { <button type="button" class="danger" (click)="remove_ws()">{{ model.task ? 'Finish task' : 'Delete' }}</button> }
-          @if (dirty()) { <button type="button" class="danger" (click)="remove_ws(true)">Remove anyway (discard changes)</button> }
+          @if (deleting(); as d) {
+            <app-loading [label]="d.label" [since]="d.since" />
+          } @else {
+            @if (model.id) { <button type="button" class="danger" (click)="remove_ws()" [disabled]="saving()">{{ model.task ? 'Finish task' : 'Delete' }}</button> }
+            @if (dirty()) { <button type="button" class="danger" (click)="remove_ws(true)">Remove anyway (discard changes)</button> }
+          }
           <span class="spacer"></span>
-          @if (canCancel) { <button type="button" (click)="closed.emit(null)">Cancel</button> }
-          <button type="button" class="primary" (click)="save()" [disabled]="saving()">Save</button>
+          @if (canCancel) { <button type="button" (click)="closed.emit(null)" [disabled]="!!deleting()">Cancel</button> }
+          <button type="button" class="primary" (click)="save()" [disabled]="saving() || !!deleting() || loadingWs()">{{ saving() ? 'Saving…' : 'Save' }}</button>
         </div>
       </div>
     </div>
@@ -102,6 +111,7 @@ import { desktop } from './desktop';
     }
   `,
   styles: [`
+    .ws-loading { padding: 28px 4px; }
     .backdrop { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }
     .dialog { width: min(940px, 96vw); display: flex; flex-direction: column; gap: 14px; padding: 18px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
@@ -155,6 +165,10 @@ export class WorkspaceEditorComponent implements OnInit {
   error = signal('');
   saving = signal(false);
   dirty = signal(false);
+  /** Editing: until the saved workspace has loaded (the form would show the defaults). */
+  loadingWs = signal(false);
+  /** Deleting or finishing a task: what's happening, with a timer (removing worktree folders can take a while). */
+  deleting = signal<{ label: string; since: number } | null>(null);
   removeWorktrees = true;
   colorNames = COLOR_NAMES;
   hex = COLOR_HEX;
@@ -164,9 +178,14 @@ export class WorkspaceEditorComponent implements OnInit {
 
   ngOnInit() {
     if (this.workspaceId) {
-      this.agent.getWorkspace(this.workspaceId).subscribe((ws) => {
-        this.model = { ...ws, roots: ws.roots.map((r) => ({ ...r })), permissionMode: ws.permissionMode ?? 'default' };
-        this.cdr.markForCheck();
+      this.loadingWs.set(true);
+      this.agent.getWorkspace(this.workspaceId).subscribe({
+        next: (ws) => {
+          this.model = { ...ws, roots: ws.roots.map((r) => ({ ...r })), permissionMode: ws.permissionMode ?? 'default' };
+          this.loadingWs.set(false);
+          this.cdr.markForCheck();
+        },
+        error: (e) => { this.loadingWs.set(false); this.error.set(e?.error?.error ?? 'Could not load the workspace.'); },
       });
     }
   }
@@ -226,9 +245,15 @@ export class WorkspaceEditorComponent implements OnInit {
         : `Delete workspace "${this.model.name}"? Your folders are not touched.`;
     if (!confirm(msg)) return;
     this.error.set('');
+    const n = this.model.roots.length;
+    this.deleting.set({
+      label: removing ? `Removing the worktree folder${n === 1 ? '' : 's'} (${n} repo${n === 1 ? '' : 's'})` : 'Deleting the workspace',
+      since: Date.now(),
+    });
     this.agent.deleteWorkspace(this.model.id, { removeWorktrees: removing, force }).subscribe({
-      next: () => this.closed.emit(''),
+      next: () => { this.deleting.set(null); this.closed.emit(''); },
       error: (e) => {
+        this.deleting.set(null);
         this.dirty.set(!!e?.error?.dirty);
         this.error.set((e?.error?.error ?? 'Delete failed') + (e?.error?.dirty ? '\nCommit or stash them first, or remove anyway.' : ''));
       },

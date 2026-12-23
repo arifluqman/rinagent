@@ -30,6 +30,8 @@ export interface FileIndexStatus {
   buildMs: number;
   /** A refresh is running right now. */
   refreshing: boolean;
+  /** While a list is being built: how many folders are done, of how many, and since when (ms since epoch). */
+  listing?: { done: number; total: number; since: number };
 }
 
 /**
@@ -44,6 +46,7 @@ export class FileIndex {
   private buildMs = 0;
   private roots: RootFileStatus[] = [];
   private building?: Promise<void>;
+  private progress?: { done: number; total: number; since: number };
 
   constructor(private ws: Workspace) {}
 
@@ -51,10 +54,13 @@ export class FileIndex {
     const started = Date.now();
     const all: IndexedFile[] = [];
     const roots: RootFileStatus[] = [];
+    const progress = (this.progress = { done: 0, total: this.ws.roots.length, since: started });
     // List every folder at the same time.
     const lists = await Promise.all(
-      this.ws.roots.map((root) => listFiles(root.path).then((files) => ({ files }), (err: unknown) => ({ err }))),
-    );
+      this.ws.roots.map((root) => listFiles(root.path)
+        .then((files) => ({ files }), (err: unknown) => ({ err }))
+        .finally(() => { progress.done++; })),
+    ).finally(() => { if (this.progress === progress) this.progress = undefined; });
     this.ws.roots.forEach((root, i) => {
       const r = lists[i];
       if ("err" in r) {
@@ -93,6 +99,7 @@ export class FileIndex {
       builtAt: this.builtAt,
       buildMs: this.buildMs,
       refreshing: !!this.building,
+      ...(this.building && this.progress ? { listing: { ...this.progress } } : {}),
     };
   }
 

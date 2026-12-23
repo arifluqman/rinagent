@@ -39,7 +39,7 @@ export interface Question { question: string; header: string; options: { label: 
 /** An "always allow" choice on an approval card. */
 export interface AlwaysOption { index: number; label: string; scope: string; }
 export interface RootFileStatus { alias: string; label: string; count: number; error?: string; }
-export interface FileStatus { total: number; roots: RootFileStatus[]; builtAt: number; buildMs: number; refreshing: boolean; }
+export interface FileStatus { total: number; roots: RootFileStatus[]; builtAt: number; buildMs: number; refreshing: boolean; listing?: { done: number; total: number; since: number }; }
 /** A file a turn changed (alias = which repo). */
 /** One turn's token counts (main agent). */
 export interface TurnTokens { input: number; cacheWrite: number; cacheRead: number; output: number }
@@ -124,6 +124,7 @@ export class AgentService {
   readonly entries = computed(() => this.active()?.entries() ?? []);
   readonly roots = computed(() => this.active()?.roots() ?? []);
   readonly busy = computed(() => this.active()?.busy() ?? false);
+  readonly starting = computed(() => this.active()?.starting() ?? null);
   readonly connected = computed(() => this.active()?.connected() ?? false);
   readonly model = computed(() => this.active()?.model() ?? '');
   readonly sessionTitle = computed(() => this.active()?.title() ?? '');

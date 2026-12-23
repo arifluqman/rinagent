@@ -2,12 +2,13 @@ import { IconComponent } from './icon.component';
 import { Component, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AgentService, FolderListing } from './agent.service';
+import { LoadingComponent } from './loading.component';
 
 /** Browses folders on this computer (via the local server) and returns the one the user picks. */
 @Component({
   selector: 'app-folder-picker',
   standalone: true,
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, LoadingComponent],
   template: `
     <div class="backdrop" (click)="cancel.emit()">
       <div class="dialog" (click)="$event.stopPropagation()">
@@ -17,13 +18,20 @@ import { AgentService, FolderListing } from './agent.service';
           <input class="mono" name="p" [(ngModel)]="typed" placeholder="Type or paste a path, then Enter" />
         </form>
         @if (error()) { <div class="error">{{ error() }}</div> }
-        <ul>
+        <ul [class.dim]="!!loading()" [attr.aria-busy]="!!loading()">
+          @if (loading(); as l) {
+            <li class="loading-row"><app-loading [label]="'Opening ' + l.name" [since]="l.since" /></li>
+          }
+          @if (!listing() && loading()) {
+            <!-- first load: nothing to show yet -->
+          } @else {
           @for (f of listing()?.folders ?? []; track f.path) {
             <li (click)="load(f.path)" (dblclick)="choose(f.path)">
               <span class="icon"><app-icon [name]="f.isGitRepo ? 'git-branch' : 'folder'" /></span>{{ f.name }}
               @if (f.isGitRepo) { <span class="git">git repo</span> }
             </li>
-          } @empty { <li class="muted">No sub-folders</li> }
+          } @empty { @if (!loading()) { <li class="muted">No sub-folders</li> } }
+          }
         </ul>
         <div class="actions">
           <span class="muted">
@@ -45,6 +53,11 @@ import { AgentService, FolderListing } from './agent.service';
     ul { list-style: none; margin: 0; padding: 4px; overflow: auto; flex: 1; min-height: 240px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
     li { padding: 4px 8px; border-radius: 4px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
     li:hover { background: var(--panel-2); }
+    ul.dim li:not(.loading-row) { animation: fp-dim .2s ease .2s both; }
+    .loading-row { cursor: default; position: sticky; top: 0; background: var(--bg); animation: fp-in .15s ease .2s both; }
+    @keyframes fp-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes fp-dim { to { opacity: .45; } }
+    .loading-row:hover { background: var(--bg); }
     .icon { width: 18px; text-align: center; color: var(--green); }
     .git { margin-left: auto; font-size: 11px; color: var(--green); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
     .actions { display: flex; gap: 8px; align-items: center; }
@@ -62,15 +75,21 @@ export class FolderPickerComponent implements OnInit {
 
   listing = signal<FolderListing | null>(null);
   error = signal('');
+  /** While a folder is being listed (network drives and big folders can be slow); the last click wins. */
+  loading = signal<{ name: string; since: number } | null>(null);
+  private ask = 0;
   typed = '';
 
   ngOnInit() { this.load(this.start || undefined); }
 
   load(path?: string) {
     this.error.set('');
+    const mine = ++this.ask;
+    const name = path ? path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path : 'your folders';
+    this.loading.set({ name, since: Date.now() });
     this.agent.folders(path || undefined).subscribe({
-      next: (l) => { this.listing.set(l); this.typed = l.path ?? ''; },
-      error: (e) => this.error.set(e?.error?.error ?? 'Cannot open that folder'),
+      next: (l) => { if (mine !== this.ask) return; this.loading.set(null); this.listing.set(l); this.typed = l.path ?? ''; },
+      error: (e) => { if (mine !== this.ask) return; this.loading.set(null); this.error.set(e?.error?.error ?? 'Cannot open that folder'); },
     });
   }
 

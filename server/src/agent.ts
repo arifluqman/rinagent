@@ -30,7 +30,9 @@ export type AgentEvent =
   | { type: "text_delta"; text: string } // streaming: append to the live text block
   | { type: "text_end"; text: string } // streaming: final text of the oldest live block
   | { type: "tool"; id: string; name: string; input: unknown }
-  | { type: "impact_note"; id: string; note: CommitNote } // before Claude commits: what in the other repos uses the changes
+  | { type: "impact_note"; id: string; note: CommitNote }
+  /** Before Claude's first output in a turn: noting the files for Undo, or starting Claude Code; null when it's under way. */
+  | { type: "starting"; step: "snapshot" | "claude" | null } // before Claude commits: what in the other repos uses the changes
   | { type: "tool_result"; id: string; isError: boolean; content: string }
   | { type: "permission"; id: string; toolName: string; input: unknown; always?: AlwaysOption[] }
   | { type: "question"; id: string; questions: Question[] } // AskUserQuestion: Claude asks you to choose
@@ -388,7 +390,12 @@ export class AgentSession {
     if (!this.sessionId || !this.startedAt) this.startedAt = Date.now();
     const finished = new Promise<void>((resolve) => (this.turn = { resolve }));
     this.send({ type: "busy", busy: true });
+    this.starting = true;
+    this.send({ type: "starting", step: "snapshot" });
     this.before = { turn: randomUUID(), roots: await this.snapshotAll() };
+    // Starting Claude Code takes a few seconds (a new process); an open session answers straight away.
+    this.send({ type: "starting", step: this.q ? null : "claude" });
+    if (this.q) this.starting = false;
     try {
       this.open();
       this.inbox!.push(text, images);
@@ -441,6 +448,9 @@ export class AgentSession {
     }
   }
 
+  /** Between a message being sent and Claude Code's first output (see the "starting" event). */
+  private starting = false;
+
   /** Opens the Claude Code session if it isn't open. */
   private open() {
     if (this.q) return;
@@ -487,7 +497,10 @@ export class AgentSession {
 
     void (async () => {
       try {
-        for await (const msg of q) this.handle(msg);
+        for await (const msg of q) {
+          if (this.starting) { this.starting = false; this.send({ type: "starting", step: null }); }
+          this.handle(msg);
+        }
       } catch (err) {
         if (!abort.signal.aborted && this.turn && !this.reported) this.send({ type: "error", message: String(err) });
       } finally {
@@ -568,6 +581,7 @@ export class AgentSession {
   /** The current turn is over: tell the page, and start the idle countdown. */
   private endTurn() {
     if (!this.turn) return;
+    if (this.starting) { this.starting = false; this.send({ type: "starting", step: null }); }
     const t = this.turn;
     this.turn = undefined;
     const before = this.before;

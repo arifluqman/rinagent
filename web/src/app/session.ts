@@ -45,6 +45,8 @@ export class WorkspaceSession {
   readonly entries = signal<Entry[]>([]);
   readonly roots = signal<RootStatus[]>([]);
   readonly busy = signal(false);
+  /** Before Claude's first output in a turn: noting files for Undo ('snapshot'), or starting Claude Code ('claude'). */
+  readonly starting = signal<'snapshot' | 'claude' | null>(null);
   /**
    * Opening an earlier conversation: the server reads its transcript (total 0 until it arrives), then it's drawn
    * here a slice at a time so the page stays responsive (done / total steps).
@@ -122,7 +124,9 @@ export class WorkspaceSession {
       next: (s) => {
         if (this.closed) return;
         this.fileStatus.set(s);
-        if ((s.refreshing || !s.builtAt) && attempt < 10) this.statusTimer = setTimeout(() => this.loadFileStatus(attempt + 1), 800);
+        // keep asking while it's being built (a first listing of a big repo can take a while on Windows)
+        const limit = s.builtAt ? 10 : 150;
+        if ((s.refreshing || !s.builtAt) && attempt < limit) this.statusTimer = setTimeout(() => this.loadFileStatus(attempt + 1), s.builtAt ? 800 : 500);
       },
       error: () => this.fileStatus.set(null),
     });
@@ -266,6 +270,7 @@ export class WorkspaceSession {
           if (!this.customTitle()) setTimeout(() => this.loadTitle(), 800); // a first reply often brings Claude's own title
         }
         this.busy.set(e.busy);
+        if (!e.busy) this.starting.set(null);
         if (!e.busy) this.entries.update((l) => l.map((x) => (x.kind === 'text' && x.live ? { ...x, live: false } : x)));
         break;
       case 'session': {
@@ -306,6 +311,7 @@ export class WorkspaceSession {
         break;
       }
       case 'tool': this.push({ kind: 'tool', id: e.id, name: e.name, input: e.input }); break;
+      case 'starting': this.starting.set(e.step ?? null); break;
       case 'impact_note': this.push({ kind: 'impact', id: e.id, note: e.note }); break;
       case 'tool_result': {
         this.patch((x) => x.kind === 'tool' && x.id === e.id, { result: e.content, isError: e.isError });

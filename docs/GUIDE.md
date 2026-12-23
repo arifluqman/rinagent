@@ -142,6 +142,8 @@ While Claude works you'll see:
 
 - **⏺ text**: Claude explaining what it's doing. It appears as it's written.
 - **Grey cards** like `✓ Read fe:src/app/...`: things Claude did. Click a card to see details.
+- **✻ Starting Claude Code…**: the first message after opening RinAgent, a conversation, or a quiet spell starts Claude
+  Code, which takes a few seconds. (**Getting ready (noting your files for Undo)…** can show first in a big repo.)
 - **✻ Working…**: still busy, with how long it's been going. The word changes every few seconds (*Pondering…*, *Tinkering…*), and with **Claude's voice** on it's in that member's manner (Ena: *Ugh, fine, working on it…*). Press **Esc** or click **Stop** to interrupt.
 - **Done · 12.3s**: finished. Type your next message to carry on. Claude remembers the conversation.
 
@@ -170,6 +172,9 @@ Type **@** then part of a file name. A list pops up with matching files from **a
   fe  src/app/members/member-list.component.ts
   be  Controllers/MemberController.cs
 ```
+
+The list of files is made the first time a tab opens. In a big repo that can take a little while on Windows; if you type
+**@** before it's ready, the list says **Listing this workspace's files for the first time** and how many folders are done.
 
 Use **↑ ↓** to choose and **Enter** or **Tab** to insert. The colour and prefix (`fe` / `be`) tell you which repo it's from.
 
@@ -272,6 +277,8 @@ listed there too, with **Forget** to be asked again.
   to the front, so with two solutions open in two windows each file lands in the right one. If no open
   solution contains the file, it opens in a running Visual Studio (or starts one) at the top of the file. It never opens
   a solution a second time.
+- While it's on its way, a note at the bottom says **Opening member.ts in Visual Studio**, then **Sent to Visual
+  Studio**, since an IDE can take a few seconds to appear. Clicking **Open** again meanwhile doesn't open it twice.
 - Visual Studio and WebStorm are found automatically. If one shows **not found** because it's installed somewhere unusual,
   set the environment variable `RINAGENT_VISUALSTUDIO` (path to `devenv.exe`) or `RINAGENT_WEBSTORM` (path to
   `webstorm64.exe`) before running `start.ps1`.

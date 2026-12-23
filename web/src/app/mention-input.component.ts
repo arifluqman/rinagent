@@ -1,5 +1,6 @@
+import { LoadingComponent } from './loading.component';
 import { IconComponent, fileIcon } from './icon.component';
-import { Component, ElementRef, EventEmitter, Input, Output, ViewChild, inject, signal } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, Output, ViewChild, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Subject, debounceTime, switchMap } from 'rxjs';
 import { AgentService, FileHit, ago } from './agent.service';
@@ -17,7 +18,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
 @Component({
   selector: 'app-mention-input',
   standalone: true,
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, LoadingComponent],
   template: `
     <div class="wrap" [class.dragging]="dragging()" (dragover)="onDragOver($event)" (dragleave)="dragging.set(false)" (drop)="onDrop($event)">
       @if (images().length || note()) {
@@ -40,20 +41,23 @@ export interface PromptInput { text: string; images: PromptImage[] }
               </li>
             } @empty {
               <li class="empty">
-                @if (searching()) { Searching… }
+                @if (searching() && firstListing(); as l) {
+                  <app-loading label="Listing this workspace's files for the first time" [count]="l.total > 1 ? l.done + ' / ' + l.total + ' folders' : ''" [since]="l.since" />
+                }
+                @else if (searching()) { Searching… }
                 @else if (query()) { No files match “{{ query() }}”. Created it just now? Refresh the list. }
                 @else { No files listed yet. }
               </li>
             }
           </ul>
           <div class="foot">
-            @if (agent.fileStatus(); as fs) {
+            @if (agent.fileStatus(); as fs) { @if (fs.builtAt) {
               <span>{{ fs.total.toLocaleString() }} {{ fs.total === 1 ? 'file' : 'files' }} in {{ fs.roots.length }} folder{{ fs.roots.length === 1 ? '' : 's' }}</span>
               <span class="dim">· updated {{ fs.builtAt ? agoText(fs.builtAt) : '…' }}</span>
               @for (r of fs.roots; track r.alias) {
                 @if (r.error) { <span class="warn" [title]="r.error">· {{ r.alias }}: not a git repo</span> }
               }
-            }
+            } }
             <span class="spacer"></span>
             <span class="dim keys">↑↓ choose · Tab insert · Esc close</span>
             <button type="button" (click)="refresh()" [disabled]="agent.refreshingFiles()">
@@ -137,6 +141,11 @@ export class MentionInputComponent {
   /** What's been typed after the @. */
   query = signal('');
   searching = signal(false);
+  /** The file list is being built for the first time (nothing to search yet): folders done so far. */
+  firstListing = computed(() => {
+    const s = this.agent.fileStatus();
+    return !s?.builtAt ? (s?.listing ?? { done: 0, total: 0, since: 0 }) : null;
+  });
   agoText = (ms: number) => ago(ms, this.agent.now());
   private token?: { start: number; end: number };
   private queries = new Subject<string>();
