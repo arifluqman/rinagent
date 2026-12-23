@@ -1,3 +1,4 @@
+import { reportTiming } from './perf-client';
 import { HttpClient } from '@angular/common/http';
 import { NgZone, computed, signal } from '@angular/core';
 import { Observable } from 'rxjs';
@@ -45,6 +46,7 @@ export class WorkspaceSession {
   readonly entries = signal<Entry[]>([]);
   readonly roots = signal<RootStatus[]>([]);
   readonly busy = signal(false);
+  private readonly created = Date.now();
   /** Your next message, typed while Claude was working: sent as soon as Claude finishes. */
   readonly queued = signal<{ text: string; images?: PromptImage[] } | null>(null);
   /** Before Claude's first output in a turn: noting files for Undo ('snapshot'), or starting Claude Code ('claude'). */
@@ -173,6 +175,7 @@ export class WorkspaceSession {
     const sock = new WebSocket(`${proto}://${location.host}/ws`);
     this.sock = sock;
     sock.onopen = () => this.deps.zone.run(() => {
+      if (!again) reportTiming('Tab start: until connected', Date.now() - this.created);
       this.connected.set(true);
       this.everConnected = true;
       this.reconnect.set(null);
@@ -284,6 +287,8 @@ export class WorkspaceSession {
     this.sessionId.set(sessionId);
     this.title.set(''); this.customTitle.set(false); this.loadTitle();
     const was = this.opening();
+    const readAt = Date.now();
+    if (was?.since) reportTiming('Opening a conversation: reading it', readAt - was.since, `${events.length} steps`);
     this.opening.set({ id: sessionId, title: was?.title ?? '', since: was?.since ?? Date.now(), done: 0, total: events.length });
     let i = 0;
     const slice = () => {
@@ -298,6 +303,7 @@ export class WorkspaceSession {
       }
       this.testsFailing = false;
       this.opening.set(null);
+      reportTiming('Opening a conversation: drawing it', Date.now() - readAt, `${events.length} steps`);
     };
     slice();
   }

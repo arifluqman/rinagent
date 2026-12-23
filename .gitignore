@@ -14,6 +14,8 @@ workspaces.json
 claude-commits.json
 # Code maps (graphify), one folder per workspace
 maps/
+# Performance log (Settings → Performance)
+logs/
 
 # Secrets, just in case
 .env

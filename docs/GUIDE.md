@@ -726,6 +726,16 @@ Claude works, approval and question cards glow briefly when they appear, and the
 
 ## 13. Troubleshooting
 
+**RinAgent feels slower than the Claude Code console.**
+Open **Settings → Performance** (or **Ctrl + K** → *Performance report*). For each reply it shows how long each step
+took, split into Claude's own time (the API and Claude Code: the same as in the console) and RinAgent's own time
+(expanding @-mentions, recording your files for Undo, its hooks, and recording what changed afterwards), plus starting
+Claude Code, time spent waiting for you on approvals, slow server requests, and timings in the page (opening a
+conversation, the Changes panel). **Side-by-side check** runs one tiny prompt with your usual `claude` console and with
+RinAgent's way in the same folder, and compares start-up and response times (about 20–40 s, well under a cent, on Haiku).
+**Copy report** or **Save as file** gives you Markdown to send. It holds timings and counts only: no prompts, code or
+file paths. The log is also kept in `logs\perf.jsonl` next to `workspaces.json`.
+
 **A red bar says "Lost the connection to RinAgent".**
 The page can't reach the RinAgent server, usually because it was closed or restarted. The page tries again by itself
 (after 1 s, then 2, 4, 8 and every 10 s), and **Try now** tries straight away. Your conversation and anything you've

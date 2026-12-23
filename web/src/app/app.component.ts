@@ -6,6 +6,7 @@ import { JsonPipe, NgTemplateOutlet } from '@angular/common';
 import { AgentService, CommitNote, Entry, ImpactKind, MODE_NAMES, PermissionMode, SessionSummary, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
 import { Command, CommandBoxComponent } from './command-box.component';
 import { SettingsPanelComponent } from './settings.component';
+import { PerfPanelComponent } from './perf-panel.component';
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { SessionState, WorkspaceSession } from './session';
@@ -38,7 +39,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, TipDirective, LoadingComponent, CommandBoxComponent, SettingsPanelComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, TipDirective, LoadingComponent, CommandBoxComponent, SettingsPanelComponent, PerfPanelComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -567,7 +568,8 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     }
     @switch (panel()) {
       @case ('changes') { <app-changes-panel (closed)="panel.set(null)" (around)="mapView.set($event)" (ask)="askFromChanges($event)" /> }
-      @case ('settings') { <app-settings-panel (closed)="panel.set(null)" /> }
+      @case ('settings') { <app-settings-panel (closed)="panel.set(null)" (perf)="panel.set('perf')" /> }
+      @case ('perf') { <app-perf-panel (closed)="panel.set(null)" /> }
       @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
       @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
       @default {}
@@ -1118,6 +1120,7 @@ export class AppComponent {
     act('newws', 'New workspace…', 'plus', () => this.editing.set(''));
     act('focus', this.theme.focus() ? 'Leave focus mode' : 'Focus mode', 'panel-right', () => this.theme.focus.set(!this.theme.focus()), { key: 'Ctrl+Shift+F' });
     act('settings', 'Settings', 'settings', () => this.panel.set('settings'), { keywords: 'preferences options notifications sound editor voice' });
+    act('perf', 'Performance report', 'zap', () => this.panel.set('perf'), { keywords: 'speed slow timing log benchmark compare console' });
     act('help', 'Help', 'circle-help', () => this.panel.set('help'), { keywords: 'guide how' });
     const own = ws ? this.agent.workspaceThemes()[ws] : undefined;
     for (const t of this.theme.themes) if (t.id !== this.theme.id()) {
@@ -1258,7 +1261,7 @@ export class AppComponent {
   /** Stripe colour of the open workspace/task (none if it has no colour). */
   wsColor = computed(() => { const c = this.current()?.color; return c ? COLOR_HEX[c] : ''; });
   serverProblem = signal('');
-  panel = signal<'changes' | 'history' | 'help' | 'codemap' | 'settings' | null>(null);
+  panel = signal<'changes' | 'history' | 'help' | 'codemap' | 'settings' | 'perf' | null>(null);
   codemap = inject(CodeMapService);
   /** RinAgent's own map view ("Draw around it"), open over the window. */
   mapView = signal<{ q: string; depth: number } | null>(null);

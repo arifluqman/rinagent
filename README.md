@@ -55,6 +55,10 @@ descriptions and lines are original, and member names are used only to say which
   A per-workspace leave-out list (`maps/<ws>/skip.json`) reaches graphify as a temporary `core.excludesFile` through
   `GIT_CONFIG_*` variables; builds can be stopped (the process tree is ended). Mediator handlers are linked to the code
   that creates their Query/Command (`addCqrsEdges`), from graphify's own `calls` and `generic_arg` edges.
+- **Performance log** (`server/src/perf.ts`): a `TurnTimer` per reply (prepare, Undo snapshot, Claude Code start,
+  first output, Claude's time, hooks, waiting for approvals, wrap-up), request timings by route, page timings
+  (`POST /api/perf/client`), and a side-by-side run of the console (`claude -p --output-format stream-json`) against
+  the SDK. `GET /api/perf/report` gives Markdown without prompts or paths; kept in `logs/perf.jsonl`.
 - **Impact check** (`server/src/impact.ts`): maps each uncommitted hunk to the methods it touches (each mapped method is
   found again in the current file; a method runs until the next one starts) and lists their callers through `calls`,
   HTTP and sends edges. Shown in the Changes panel, as a soft note when committing one repo, and when Claude runs

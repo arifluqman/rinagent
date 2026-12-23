@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { WebSocketServer, type WebSocket } from "ws";
-import { CONFIG_PATH, loadConfig, saveConfig, validateWorkspace, type Workspace } from "./config.js";
+import { CONFIG_PATH, loadConfig, primaryRoot, saveConfig, validateWorkspace, type Workspace } from "./config.js";
 import { getBranchInfo, watchRepo } from "./git.js";
 import { FileIndex, expandMentions } from "./fileIndex.js";
 import { AgentSession, SETTABLE_MODES, workspaceSessions, sessionTitleOf, renameWorkspaceSession, type AgentEvent, type QuestionReply, IMAGE_TYPES, type PromptImage } from "./agent.js";
@@ -19,6 +19,8 @@ import { listFolders } from "./folders.js";
 import { createTask, removeTaskWorktrees } from "./tasks.js";
 import { findEditors, insideRoots, openInEditor } from "./editors.js";
 import { isPersona, voiceTokens } from "./persona.js";
+import { clearPerf, compareWithConsole, perfReport, perfSnapshot, recordClient, recordRequest, setLogsRoot } from "./perf.js";
+import { snapshot } from "./snapshots.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
@@ -56,6 +58,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const STARTED = new Date().toISOString();
   setMarksFile(path.join(path.dirname(configPath), "claude-commits.json"));
   setMapsRoot(path.join(path.dirname(configPath), "maps"));
+  setLogsRoot(path.join(path.dirname(configPath), "logs"));
 
   async function rootStatus(ws: Workspace) {
     return Promise.all(
@@ -66,6 +69,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   // ---------- REST ----------
   const app = express();
   app.use(express.json());
+  // Performance log: how long each server request took (by route, not the ids in it).
+  app.use((req, res, next) => {
+    if (!req.path.startsWith("/api/") || req.path.startsWith("/api/perf")) return next();
+    const s = Date.now();
+    res.on("finish", () => {
+      const route = req.route?.path ? `${req.method} ${req.baseUrl ?? ""}${req.route.path}` : "";
+      if (route) recordRequest({ at: new Date(s).toISOString(), route, ms: Date.now() - s, status: res.statusCode });
+    });
+    next();
+  });
 
   // Lets the page (and start.ps1) check which RinAgent server it's talking to.
   app.get("/api/info", (_req, res) => {
@@ -161,6 +174,39 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const line = (o: unknown) => { if (!res.writableEnded) res.write(JSON.stringify(o) + "\n"); };
     line({ result: await repoChanges(r, (p) => line(p)) });
     res.end();
+  });
+
+  // ---- performance log ----
+  const perfEnv = () => {
+    const open = config.workspaces.filter((w) => indexes.has(w.id)).map((w) => {
+      const s = indexes.get(w.id)!.status();
+      return `${w.task?.name ?? w.name} (${w.roots.length} repo${w.roots.length === 1 ? "" : "s"}, ${s.total.toLocaleString()} files${w.codeMap ? ", code map on" : ""})`;
+    });
+    const env: Record<string, string> = {};
+    if (open.length) env.Workspaces = open.join("; ");
+    return env;
+  };
+  app.get("/api/perf", (_req, res) => res.json(perfSnapshot(perfEnv())));
+  app.get("/api/perf/report", (req, res) => {
+    const hours = Math.min(24 * 14, Math.max(1, Number(req.query.hours) || 24));
+    res.type("text/markdown").send(perfReport(perfSnapshot(perfEnv()), hours));
+  });
+  app.post("/api/perf/client", (req, res) => {
+    const { kind, ms, detail } = req.body ?? {};
+    if (typeof kind !== "string" || kind.length > 60 || typeof ms !== "number" || !(ms >= 0) || ms > 3_600_000) return void res.status(400).json({ error: "bad timing" });
+    recordClient({ at: new Date().toISOString(), kind, ms: Math.round(ms), ...(typeof detail === "string" ? { detail: detail.slice(0, 80) } : {}) });
+    res.json({ ok: true });
+  });
+  app.delete("/api/perf", (_req, res) => { clearPerf(); res.json({ ok: true }); });
+  // One tiny prompt with the Claude Code console and with RinAgent's way, in this workspace's main folder.
+  app.post("/api/perf/compare", async (req, res) => {
+    const ws = getWs(String(req.body?.workspaceId ?? ""));
+    if (!ws) return void res.status(404).json({ error: "unknown workspace" });
+    try {
+      const s0 = Date.now();
+      for (const r of ws.roots) await snapshot(r.path).catch(() => null); // what recording files for Undo costs here
+      res.json(await compareWithConsole(primaryRoot(ws).path, opts.claudeExecutable, Date.now() - s0));
+    } catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   // Impact check: for one repo's uncommitted changes, the methods they touch and what uses them (from the code map).
@@ -445,10 +491,12 @@ ${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
           const raw = typeof msg.text === "string" ? msg.text : "";
           if (!raw.trim() && !images.length) break;
           if ("persona" in msg) session.setPersona(msg.persona, msg.voiceLevel);
+          const p0 = Date.now();
           const { text } = await expandMentions(raw, indexes.get(ws.id)!);
           send({ type: "user", text: raw, ...(images.length ? { images } : {}) });
-          await session.prompt(text, images);
+          await session.prompt(text, images, Date.now() - p0);
           await pushStatus();
+          await session.finishPerf(); // the reply's timings, now that the page is up to date
           // Claude may have created or deleted files: refresh the @ list in the background.
           void indexes.get(ws.id)?.refresh();
           break;

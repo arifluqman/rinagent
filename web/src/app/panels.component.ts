@@ -2,6 +2,7 @@ import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ViewChild, c
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { AgentService, CommitResult, FilePick, ImpactChange, ImpactKind, ImpactUse, RepoImpact, RootChanges, SessionSummary } from './agent.service';
 import { TipDirective } from './tip.directive';
+import { reportTiming } from './perf-client';
 import { CommitLogComponent } from './commits.component';
 import { LoadingComponent, SkeletonComponent } from './loading.component';
 import { IconComponent, fileIcon, statusIcon } from './icon.component';
@@ -487,6 +488,7 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
       // Put it in place, in the workspace's folder order.
       this.roots.update((list) => order.map((o) => (o.alias === alias ? result : list.find((x) => x.alias === o.alias))).filter((x): x is RootChanges => !!x));
       this.scanning.update((s) => { const n = { ...s }; delete n[alias]; return n; });
+      reportTiming('Changes panel: one repo listed', Date.now() - since, `${result.files.length} changed files`);
       if (result.files.length && !result.error) this.loadImpact(alias, ac);
       else this.impacts.update((m) => { const n = { ...m }; delete n[alias]; return n; });
       if (Object.keys(this.scanning()).length) return;
@@ -513,10 +515,11 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
   impacts = signal<Record<string, RepoImpact | 'loading'>>({});
   impOpen = signal(new Set<string>());
   private loadImpact(alias: string, ac: AbortController) {
+    const t0 = Date.now();
     this.impacts.update((m) => ({ ...m, [alias]: 'loading' }));
     const drop = () => this.impacts.update((m) => { const n = { ...m }; delete n[alias]; return n; });
     this.agent.impact(alias).subscribe({
-      next: (res) => { if (ac.signal.aborted) return; res.error ? drop() : this.impacts.update((m) => ({ ...m, [alias]: res })); },
+      next: (res) => { if (ac.signal.aborted) return; reportTiming('Changes panel: impact check', Date.now() - t0); res.error ? drop() : this.impacts.update((m) => ({ ...m, [alias]: res })); },
       error: () => { if (!ac.signal.aborted) drop(); },
     });
   }

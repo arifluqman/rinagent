@@ -20,6 +20,7 @@ import { changedBetween, restore, snapshot, type ChangedFile } from "./snapshots
 import { headOf, markClaudeCommits } from "./commits.js";
 import { graphifyInfo, isFileSearch, isMapLookup, mapForClaude, type MapForClaude } from "./codemap.js";
 import { commitImpact, type CommitNote } from "./impact.js";
+import { TurnTimer, setClaudeVersion } from "./perf.js";
 import { isPersona, isVoiceLevel, personaPrompt, type PersonaId, type VoiceLevel } from "./persona.js";
 
 /** Events sent from server → browser. Kept small and UI-friendly instead of forwarding raw SDK messages. */
@@ -220,6 +221,32 @@ export class AgentSession {
     private claudeExecutable?: string,
   ) {
     this.desiredMode = ws.permissionMode ?? "default";
+    // Count what goes to the page during a reply (for the performance log).
+    const raw = send;
+    this.send = (e) => { if (this.perf) this.perf.sent(JSON.stringify(e)); raw(e); };
+  }
+
+  /** Times the reply in progress (performance log); finished by finishPerf() once the page is up to date. */
+  private perf?: TurnTimer;
+  private perfWrap?: Promise<unknown>;
+  async finishPerf() {
+    const p = this.perf;
+    if (!p) return;
+    await this.perfWrap?.catch(() => {});
+    this.perf = undefined;
+    p.mark("wrapped");
+    p.finish();
+  }
+  /** Wraps every hook so its time counts as RinAgent's (performance log). */
+  private timed(hooks: ReturnType<typeof editDiffHooks>): ReturnType<typeof editDiffHooks> {
+    const out: ReturnType<typeof editDiffHooks> = {};
+    for (const [event, matchers] of Object.entries(hooks) as [keyof typeof hooks, HookCallbackMatcher[]][]) {
+      out[event] = matchers.map((m) => ({ ...m, hooks: m.hooks.map((fn) => (async (...args: Parameters<typeof fn>) => {
+        const p = this.perf;
+        return p ? p.hook(() => fn(...args)) : fn(...args);
+      }) as typeof fn) }));
+    }
+    return out;
   }
 
   get busy() {
@@ -380,13 +407,15 @@ export class AgentSession {
   /** Whether Claude has had the "try the map first" nudge in the current reply. */
   private mapNudged = false;
 
-  async prompt(text: string, images: PromptImage[] = []) {
+  async prompt(text: string, images: PromptImage[] = [], prepareMs = 0) {
+    const t0 = Date.now();
     this.mapNudged = false;
     if (this.ws.codeMap && !this.q) await graphifyInfo().catch(() => undefined); // finds graphify's path for the note
     if (this.turn) {
       this.send({ type: "error", message: "Claude is still working. Stop it first or wait." });
       return;
     }
+    this.perf = new TurnTimer(this.ws.task?.name ?? this.ws.name, "message", prepareMs + (Date.now() - t0));
     clearTimeout(this.idleTimer);
     this.reported = false;
     this.autoCompactedSinceMessage = false;
@@ -400,12 +429,15 @@ export class AgentSession {
     this.starting = true;
     this.send({ type: "starting", step: "snapshot" });
     this.before = { turn: randomUUID(), roots: await this.snapshotAll() };
+    this.perf?.mark("snapshotted");
+    if (this.perf) this.perf.newProcess = !this.q;
     // Starting Claude Code takes a few seconds (a new process); an open session answers straight away.
     this.send({ type: "starting", step: this.q ? null : "claude" });
     if (this.q) this.starting = false;
     try {
       this.open();
       this.inbox!.push(text, images);
+      this.perf?.mark("handed");
     } catch (err) {
       this.send({ type: "error", message: String(err) });
       this.endTurn();
@@ -495,7 +527,7 @@ export class AgentSession {
         includePartialMessages: true, // stream text as it's written
         ...(this.claudeExecutable ? { pathToClaudeCodeExecutable: this.claudeExecutable } : {}),
         canUseTool: (toolName, input, opts) => this.askPermission(toolName, input, opts?.suggestions),
-        hooks: this.withMapNudge(editDiffHooks(this.ws, this.send)), // before/after snapshots → real diffs in the UI
+        hooks: this.timed(this.withMapNudge(editDiffHooks(this.ws, this.send))), // before/after snapshots → real diffs in the UI
       },
     });
     this.q = q;
@@ -597,7 +629,8 @@ export class AgentSession {
       this.personaChanged = false;
       queueMicrotask(() => { if (!this.turn) this.closeSession(); });
     }
-    if (before) void this.recordTurn(before).catch(() => {});
+    this.perf?.mark("result");
+    if (before) this.perfWrap = this.recordTurn(before).catch(() => {});
     this.liveTextBlocks = 0;
     this.send({ type: "busy", busy: false });
     clearTimeout(this.idleTimer);
@@ -682,9 +715,11 @@ export class AgentSession {
     // Read-only lookups in this workspace's code map don't need asking.
     if (this.map && toolName === "Bash" && isMapLookup(String(input.command ?? ""), this.map)) return Promise.resolve({ behavior: "allow", updatedInput: input });
     const id = randomUUID();
+    const waitStart = Date.now();
+    const waited = <T>(p: Promise<T>) => p.finally(() => { if (this.perf) this.perf.waiting += Date.now() - waitStart; });
     if (toolName === "AskUserQuestion" && Array.isArray(input.questions)) {
       this.send({ type: "question", id, questions: input.questions as Question[] });
-      return new Promise((resolve) => this.pendingQuestions.set(id, { input, resolve }));
+      return waited(new Promise((resolve) => this.pendingQuestions.set(id, { input, resolve })));
     }
     const always = toolName === "ExitPlanMode" ? [] : alwaysChoices(toolName, input, suggestions);
     this.pendingAlways.set(id, always);
@@ -693,7 +728,7 @@ export class AgentSession {
       input: toolName === "ExitPlanMode" ? this.withPlan(input) : input,
       always: always.map((u, index) => ({ index, ...describeUpdate(u) })),
     });
-    return new Promise((resolve) => this.pending.set(id, resolve));
+    return waited(new Promise((resolve) => this.pending.set(id, resolve)));
   }
 
   /**
@@ -721,6 +756,8 @@ export class AgentSession {
     switch (msg.type) {
       case "system":
         if (msg.subtype === "init") {
+          this.perf?.mark("ready");
+          setClaudeVersion((msg as { claude_code_version?: string }).claude_code_version);
           this.sessionId = msg.session_id;
           this.send({ type: "session", sessionId: msg.session_id, model: msg.model, cwd: msg.cwd });
           this.modeChanged(msg.permissionMode);
@@ -736,6 +773,7 @@ export class AgentSession {
 
       case "stream_event": {
         if (msg.parent_tool_use_id || this.compacting) break;
+        this.perf?.mark("first");
         const ev = msg.event;
         if (ev.type === "content_block_start" && ev.content_block.type === "text") {
           this.liveTextBlocks++;
@@ -754,6 +792,7 @@ export class AgentSession {
           if (text) this.compacting.text = text;
           break;
         }
+        this.perf?.mark("first");
         for (const block of msg.message.content) {
           if (block.type === "text") {
             // Already streamed → just send the final text so the UI can settle the block.
@@ -764,7 +803,7 @@ export class AgentSession {
               this.send({ type: "text", text: block.text });
             }
           }
-          else if (block.type === "tool_use") this.send({ type: "tool", id: block.id, name: block.name, input: block.input });
+          else if (block.type === "tool_use") { this.perf?.tool(block.name); this.send({ type: "tool", id: block.id, name: block.name, input: block.input }); }
         }
         break;
 
@@ -798,6 +837,12 @@ export class AgentSession {
           break;
         }
         const u = msg.usage;
+        if (this.perf) {
+          this.perf.mark("result");
+          this.perf.claudeReported = msg.duration_ms;
+          this.perf.apiReported = (msg as { duration_api_ms?: number }).duration_api_ms;
+          this.perf.error = !!msg.is_error;
+        }
         this.send({
           type: "done",
           isError: msg.is_error,

@@ -121,6 +121,15 @@ import { chime } from './tab-status';
         </section>
 
         <section>
+          <h3>Performance</h3>
+          <div class="row">
+            <div class="what"><b>Performance report</b><span>Where the time goes in each reply: Claude's own time (the same as in the
+              Claude Code console) against what RinAgent adds, with a side-by-side check. Copy it to send.</span></div>
+            <button (click)="perf.emit()">Open</button>
+          </div>
+        </section>
+
+        <section>
           <h3>Keyboard</h3>
           <dl class="keys">
             @for (k of keys; track k[0]) { <dt><kbd>{{ k[0] }}</kbd></dt><dd>{{ k[1] }}</dd> }
@@ -162,6 +171,8 @@ export class SettingsPanelComponent {
   theme = inject(ThemeService);
   private agent = inject(AgentService);
   @Output() closed = new EventEmitter<void>();
+  /** "Performance report": open that panel. */
+  @Output() perf = new EventEmitter<void>();
   editors = EDITORS;
   isDesktop = !!desktop;
   compactChoices = [
