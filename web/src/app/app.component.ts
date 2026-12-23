@@ -1,3 +1,4 @@
+import { LoadingComponent } from './loading.component';
 import { TipDirective } from './tip.directive';
 import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -35,7 +36,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, TipDirective, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, TipDirective, LoadingComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -216,8 +217,25 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         <button (click)="dismissNight()" aria-label="Dismiss" title="Dismiss for tonight"><app-icon name="x" /></button>
       </div>
     }
-    <main #scroller [class.motif]="!agent.entries().length && !!workspaceId()" [style.--motif]="motifBg()">
-      @if (!agent.entries().length) {
+    <main #scroller [class.motif]="!agent.entries().length && !!workspaceId() && !agent.opening()" [style.--motif]="motifBg()"
+      [class.opening]="!!agent.opening()" [attr.aria-busy]="!!agent.opening()">
+      @if (agent.opening(); as o) {
+        <div class="opening-wrap">
+          <div class="opening-card" role="status">
+            <span class="oc-ico"><app-icon name="history" /></span>
+            <div class="oc-body">
+              <div class="oc-title">Opening {{ o.title ? '\u201C' + o.title + '\u201D' : 'the conversation' }}</div>
+              @if (!o.total) {
+                <app-loading label="Reading the conversation" [since]="o.since" />
+              } @else {
+                <app-loading label="Drawing its steps" [count]="openingCount(o)" [since]="o.since" />
+              }
+              <div class="oc-bar" [class.reading]="!o.total"><i [style.width.%]="o.total ? (o.done / o.total) * 100 : 0"></i></div>
+            </div>
+          </div>
+        </div>
+      }
+      @if (!agent.entries().length && !agent.opening()) {
         @if (workspaceId()) {
           <div class="greet">
             @if (theme.persona()) { <span class="greet-emoji" aria-hidden="true">{{ theme.current().emoji }}</span> }
@@ -235,7 +253,13 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
           </div>
         } @else { <p class="hint">Set up a workspace to begin.</p> }
       }
-      @for (item of view(); track item.key) {
+      @if (hiddenEarlier(); as n) {
+        <div class="earlier">
+          <button (click)="showEarlier()" [tip]="'Long conversations show their latest part, so the page stays quick. This adds ' + earlierStep(n) + ' more.'">
+            <app-icon name="history" /> Show earlier steps ({{ n.toLocaleString() }})</button>
+        </div>
+      }
+      @for (item of shown(); track item.key) {
         @if (item.group; as g) {
           <div class="entry">
             <button type="button" class="fold" [class.open]="expanded().has(item.key)" (click)="toggleFold(item.key)"
@@ -447,7 +471,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @if (agent.modeNote()) {
         <div class="mode-note" role="status"><app-icon name="triangle-alert" /> {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss"><app-icon name="x" /></button></div>
       }
-      <app-mention-input #input [disabled]="agent.busy() || !agent.connected()" (submitted)="agent.prompt($event)" [beforeSend]="checkSend" />
+      <app-mention-input #input [disabled]="agent.busy() || !agent.connected() || !!agent.opening()" (submitted)="agent.prompt($event)" [beforeSend]="checkSend" />
       @if (ctx(); as c) {
         <div class="ctxmeter" [class.warn]="c.level === 'warn'" [class.over]="c.level === 'over'" [title]="c.title">
           <div class="ctx-top">
@@ -702,6 +726,28 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .ctxmeter.warn .ctx-bar span { background: var(--yellow); }
     .ctxmeter.over .ctx-bar span { background: var(--red); }
     .ctxmeter.over .ctx-num { color: var(--red); }
+    /* Opening an earlier conversation: a card pinned to the top of the conversation; what's drawn so far shows dimly
+       behind it. It fades in after a moment, so a quick open doesn't flash. */
+    .earlier { display: flex; justify-content: center; margin: 4px 0 14px; }
+    .earlier button { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 4px 12px; color: var(--muted); }
+    .earlier button:hover { color: var(--text); }
+    .opening-wrap { position: sticky; top: 0; height: 0; z-index: 5; display: flex; justify-content: center; align-items: flex-start; }
+    .opening-card { margin-top: 18vh; display: flex; gap: 12px; align-items: flex-start; min-width: 300px; max-width: min(520px, 90%);
+      padding: 14px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 10px 30px rgb(0 0 0 / .25); opacity: 0; animation: oc-in .2s ease .18s forwards; }
+    .oc-ico { color: var(--accent); padding-top: 2px; }
+    .oc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .oc-title { color: var(--heading); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .oc-bar { height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; }
+    .oc-bar i { display: block; height: 100%; background: var(--accent); transition: width .15s linear; }
+    .oc-bar.reading i { width: 35% !important; animation: oc-slide 1.1s ease-in-out infinite; }
+    main.opening > :not(.opening-wrap) { opacity: .2; pointer-events: none; transition: opacity .2s; }
+    @keyframes oc-in { to { opacity: 1; } }
+    @keyframes oc-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+    @media (prefers-reduced-motion: reduce) {
+      .opening-card { animation-duration: 0s; }
+      .oc-bar.reading i { animation: none; width: 100% !important; opacity: .5; }
+    }
     .impact-note { display: flex; gap: 9px; font-size: 12.5px; padding: 8px 11px; border: 1px solid var(--border); border-left: 3px solid var(--yellow);
       border-radius: 6px; background: var(--panel); max-width: 760px; }
     .impact-note .ico { color: var(--yellow); padding-top: 1px; }
@@ -1017,6 +1063,24 @@ export class AppComponent {
     }
     return out;
   });
+  /**
+   * Long conversations show only their latest part (newest SHOW_STEP items, more on request), so the page stays
+   * quick both while one opens and afterwards. Resets when another conversation is shown.
+   */
+  private readonly SHOW_STEP = 250;
+  private showLimit = signal(this.SHOW_STEP);
+  private shownFor = '';
+  shown = computed(() => { const v = this.view(); return v.length > this.showLimit() ? v.slice(v.length - this.showLimit()) : v; });
+  hiddenEarlier = computed(() => Math.max(0, this.view().length - this.showLimit()));
+  earlierStep(n: number) { return Math.min(n, this.SHOW_STEP).toLocaleString(); }
+  showEarlier() {
+    const el = this.scroller?.nativeElement, before = el ? el.scrollHeight - el.scrollTop : 0;
+    this.keepScroll = true;
+    this.showLimit.update((n) => n + this.SHOW_STEP);
+    // keep what you were looking at in place (the new steps appear above it)
+    setTimeout(() => { if (el) el.scrollTop = el.scrollHeight - before; this.keepScroll = false; });
+  }
+  private keepScroll = false;
   expanded = signal(new Set<string>());
   toggleFold(key: string) {
     this.expanded.update((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
@@ -1182,7 +1246,12 @@ export class AppComponent {
     // keep the transcript scrolled to the bottom
     effect(() => {
       this.agent.entries();
-      setTimeout(() => { const el = this.scroller?.nativeElement; if (el) el.scrollTop = el.scrollHeight; });
+      setTimeout(() => { const el = this.scroller?.nativeElement; if (el && !this.keepScroll) el.scrollTop = el.scrollHeight; });
+    });
+    // a different conversation (opened, new, another tab): back to showing its latest part
+    effect(() => {
+      const key = `${this.workspaceId()}|${this.agent.sessionId()}|${this.agent.opening()?.id ?? ''}`;
+      if (key !== this.shownFor) { this.shownFor = key; untracked(() => this.showLimit.set(this.SHOW_STEP)); }
     });
   }
 
@@ -1223,10 +1292,13 @@ export class AppComponent {
 
   reloadPage() { location.reload(); }
 
-  resume(sessionId: string) {
+  resume(s: { sessionId: string; title: string }) {
     this.panel.set(null);
-    this.agent.resume(sessionId);
+    if (s.sessionId === this.agent.sessionId() && !this.agent.opening()) return; // already open
+    this.agent.resume(s.sessionId, s.title);
   }
+  /** "1,240 / 3,100" */
+  openingCount(o: { done: number; total: number }) { return `${o.done.toLocaleString()} / ${o.total.toLocaleString()}`; }
 
   taskClosed(id: string | null) {
     this.creatingTask.set(false);

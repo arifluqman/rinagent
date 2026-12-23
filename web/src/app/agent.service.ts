@@ -235,7 +235,9 @@ export class AgentService {
   /** Replace the conversation so far with a summary, so later messages send less. */
   compact() { this.active()?.compact(); }
   newSession() { this.active()?.newSession(); }
-  resume(sessionId: string) { this.active()?.resume(sessionId); }
+  resume(sessionId: string, title = '') { this.active()?.resume(sessionId, title); }
+  /** Opening an earlier conversation in the current tab (see Session.opening). */
+  readonly opening = computed(() => this.active()?.opening() ?? null);
   answer(entry: Extract<Entry, { kind: 'permission' }>, allow: boolean, always?: AlwaysOption) { this.active()?.answer(entry, allow, always); }
   answerQuestion(entry: Extract<Entry, { kind: 'question' }>, reply: { answers: Record<string, string> | null; notes?: Record<string, string> }) {
     this.active()?.answerQuestion(entry, reply);

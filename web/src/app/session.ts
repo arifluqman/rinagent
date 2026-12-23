@@ -45,6 +45,12 @@ export class WorkspaceSession {
   readonly entries = signal<Entry[]>([]);
   readonly roots = signal<RootStatus[]>([]);
   readonly busy = signal(false);
+  /**
+   * Opening an earlier conversation: the server reads its transcript (total 0 until it arrives), then it's drawn
+   * here a slice at a time so the page stays responsive (done / total steps).
+   */
+  readonly opening = signal<{ id: string; title: string; since: number; done: number; total: number } | null>(null);
+  private replayToken = 0;
   readonly connected = signal(false);
   readonly model = signal<string>('');
   readonly sessionId = signal<string>('');
@@ -177,8 +183,12 @@ export class WorkspaceSession {
   interrupt() { this.send({ type: 'interrupt' }); }
   /** Replace the conversation so far with a summary, so later messages send less. */
   compact() { this.send({ type: 'compact' }); }
-  newSession() { this.entries.set([]); this.sessionId.set(''); this.title.set(''); this.customTitle.set(false); this.testsFailing = false; this.send({ type: 'new' }); }
-  resume(sessionId: string) { this.send({ type: 'resume', sessionId }); }
+  newSession() { this.replayToken++; this.opening.set(null); this.entries.set([]); this.sessionId.set(''); this.title.set(''); this.customTitle.set(false); this.testsFailing = false; this.send({ type: 'new' }); }
+  resume(sessionId: string, title = '') {
+    this.replayToken++;
+    this.opening.set({ id: sessionId, title, since: Date.now(), done: 0, total: 0 });
+    this.send({ type: 'resume', sessionId });
+  }
 
   /** Allow or deny an approval card; `always` = one of its "always allow" choices. */
   answer(entry: Extract<Entry, { kind: 'permission' }>, allow: boolean, always?: AlwaysOption) {
@@ -207,7 +217,35 @@ export class WorkspaceSession {
     if (this.sock?.readyState === WebSocket.OPEN) this.sock.send(JSON.stringify(msg));
   }
 
-  private push(e: Entry) { this.entries.update((list) => [...list, e]); }
+  /**
+   * Replays a saved conversation. Steps are drawn in ~12 ms slices with a pause between them, so the page repaints
+   * (and the progress counts up) instead of freezing on a long conversation. A short one finishes in the first slice.
+   */
+  private replayHistory(sessionId: string, events: any[]) {
+    const token = ++this.replayToken;
+    this.entries.set([]);
+    this.sessionId.set(sessionId);
+    this.title.set(''); this.customTitle.set(false); this.loadTitle();
+    const was = this.opening();
+    this.opening.set({ id: sessionId, title: was?.title ?? '', since: was?.since ?? Date.now(), done: 0, total: events.length });
+    let i = 0;
+    const slice = () => {
+      if (token !== this.replayToken) return; // another conversation was opened, or a new one started
+      const t0 = performance.now();
+      this.replaying = true;
+      try { while (i < events.length && performance.now() - t0 < 12) this.onEvent(events[i++]); } finally { this.replaying = false; }
+      if (i < events.length) {
+        this.opening.update((o) => (o ? { ...o, done: i } : o));
+        setTimeout(slice, 0);
+        return;
+      }
+      this.testsFailing = false;
+      this.opening.set(null);
+    };
+    slice();
+  }
+
+  private push(e: Entry) { const x = this.replaying ? { ...e, quiet: true } : e; this.entries.update((list) => [...list, x]); }
 
   private patch(match: (e: Entry) => boolean, changes: Partial<Entry>) {
     this.entries.update((list) => list.map((e) => (match(e) ? ({ ...e, ...changes } as Entry) : e)));
@@ -236,16 +274,7 @@ export class WorkspaceSession {
         if (changed) { this.title.set(''); this.customTitle.set(false); this.loadTitle(); }
         break;
       }
-      case 'history':
-        // replay a saved conversation
-        this.entries.set([]);
-        this.sessionId.set(e.sessionId);
-        this.title.set(''); this.customTitle.set(false); this.loadTitle();
-        this.replaying = true;
-        try { for (const ev of e.events) this.onEvent(ev); } finally { this.replaying = false; }
-        this.testsFailing = false;
-        this.entries.update((l) => l.map((x) => ({ ...x, quiet: true })));
-        break;
+      case 'history': this.replayHistory(e.sessionId, e.events ?? []); break;
       case 'file_diff':
         this.patch((x) => x.kind === 'tool' && x.id === e.id,
           { diff: { path: e.path, patch: e.patch, added: e.added, removed: e.removed, created: e.created } });
@@ -314,6 +343,7 @@ export class WorkspaceSession {
         if (this.pendingReaction) { this.react(this.pendingReaction); this.pendingReaction = undefined; }
         break;
       case 'error':
+        if (this.opening()?.total === 0) this.opening.set(null); // the server couldn't open it
         this.entries.update((l) => l.map((x) => (x.kind === 'turn' && x.working ? { ...x, working: false } : x)));
         this.push({ kind: 'error', text: e.message });
         break;

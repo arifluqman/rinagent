@@ -626,7 +626,7 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
     <app-drawer title="History" (closed)="closed.emit()">
       @if (loading()) { <app-loading label="Finding your conversations" /><app-skeleton [rows]="5" /> }
       @for (s of sessions(); track s.sessionId) {
-        <button class="item" [class.current]="s.sessionId === agent.sessionId()" (click)="pick.emit(s.sessionId)">
+        <button class="item" [class.current]="s.sessionId === agent.sessionId()" (click)="pick.emit(s)">
           <span class="title">{{ s.title }}</span>
           <span class="meta">
             {{ s.lastModified | date: 'd MMM, h:mm a' }}
@@ -649,7 +649,7 @@ export class ChangesPanelComponent implements OnInit, OnDestroy {
 export class HistoryPanelComponent implements OnInit {
   agent = inject(AgentService);
   @Output() closed = new EventEmitter<void>();
-  @Output() pick = new EventEmitter<string>();
+  @Output() pick = new EventEmitter<SessionSummary>();
   sessions = signal<SessionSummary[]>([]);
   loading = signal(true);
 

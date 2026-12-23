@@ -524,6 +524,13 @@ the next update. Everything works offline: RinAgent serves the drawing libraries
 Click **History** to see past conversations in the current workspace (or task), newest first. Click one to reopen it.
 The earlier messages appear, and your next message carries on from where it left off.
 
+A long conversation takes a moment to open. A card shows **Reading the conversation** while its transcript is loaded,
+then **Drawing its steps** with a real count (`1,240 / 3,100`) and a progress bar. The message box waits until it's done.
+Opening another conversation or clicking **New session** meanwhile simply switches to that one. A quick one opens with no card.
+
+Long conversations show their **latest part**, so the page stays quick. **Show earlier steps** at the top adds more,
+and keeps your place.
+
 Click **New session** to start fresh. Claude forgets the conversation, but not your code or your settings.
 
 **The conversation strip.** The thin line under the folder chips shows the open conversation's name, what it has cost so
