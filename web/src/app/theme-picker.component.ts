@@ -113,8 +113,9 @@ import type { VoiceLevel } from './theme.service';
     .sec { font-size: 11.5px; color: var(--muted); padding: 8px 6px 2px; }
     .mine-acts { display: flex; gap: 6px; padding: 4px 4px 6px; }
     .mine-acts button { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
-    .none { font-size: 12px; color: var(--muted); margin: 2px 6px 6px; line-height: 1.45; }
-    .err { font-size: 12px; color: var(--red); margin: 0 6px 6px; }
+    /* the header bar doesn't wrap text; these paragraphs should */
+    .none { font-size: 12px; color: var(--muted); margin: 2px 6px 6px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+    .err { font-size: 12px; color: var(--red); margin: 0 6px 6px; white-space: normal; overflow-wrap: anywhere; }
     .trigger { display: inline-flex; gap: 6px; align-items: center; }
     .emoji { font-size: 15px; line-height: 1; }
     .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 380px; padding: 6px; display: flex; flex-direction: column; gap: 6px;
