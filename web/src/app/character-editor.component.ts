@@ -23,7 +23,7 @@ const SYNTAX_FIELDS = ['keyword', 'string', 'number', 'function', 'type', 'comme
   standalone: true,
   imports: [LoadingComponent, IconComponent],
   template: `
-    <div class="backdrop" (mousedown)="$event.target === $event.currentTarget && !busy() && closed.emit()">
+    <div class="backdrop" (mousedown)="backdropDown($event)">
       <div class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="id ? 'Edit character' : 'New character'">
         <header>
           <h3>{{ id ? 'Edit ' + (c()?.name ?? 'character') : 'New character' }}</h3>
@@ -252,6 +252,14 @@ export class CharacterEditorComponent implements OnInit {
   ngOnInit() {
     const ch = this.id ? this.theme.character(this.id) : undefined;
     if (ch) { this.c.set(structuredClone(ch)); this.describe.set(ch.from || ch.name); }
+  }
+
+  /**
+   * A press on the dim area outside the dialog closes it. (A method, not an `a && b` expression in the template:
+   * a template handler that evaluates to false cancels the event, and the fields could no longer be clicked into.)
+   */
+  backdropDown(ev: MouseEvent) {
+    if (ev.target === ev.currentTarget && !this.busy()) this.closed.emit();
   }
 
   val = (e: Event) => (e.target as HTMLInputElement).value;
