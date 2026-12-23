@@ -44,14 +44,27 @@ export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<
     desktop?.setStatus({ state: s, label: label || 'RinAgent', colors: { accent: c.accent, yellow: c.yellow, green: c.green, red: c.red, muted: c.muted, bg: c.bg }, notifies: true });
   });
 
-  // Desktop notifications, per workspace tab: when one finishes, needs you, or fails.
+  // Notifications, per workspace tab: when one finishes, needs you, or fails while you're in another window.
+  // Desktop app: Windows notifications. Browser: the browser's, once you've allowed them (Settings). Either way a
+  // short chime of RinAgent's own when "Play a sound" is on (Windows' sound is off, so it's the same everywhere).
+  const away = () => document.hidden || !document.hasFocus();
+  const notify = (n: { title: string; body: string; workspaceId: string }) => {
+    if (!theme.notify() || !away()) return;
+    if (theme.notifySound()) chime();
+    if (desktop?.notify) return desktop.notify({ ...n, silent: true });
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const shown = new Notification(n.title, { body: n.body, tag: `rinagent-${n.workspaceId}`, silent: true });
+      shown.onclick = () => { window.focus(); const s = agent.tabs().find((t) => t.workspaceId === n.workspaceId); if (s) agent.activate(s); shown.close(); };
+    } catch { /* some browsers only allow notifications from a service worker */ }
+  };
   const last = new Map<WorkspaceSession, TabState>();
   effect(() => {
     const tabs = agent.tabs();
     for (const s of tabs) {
       const now = s.state(), prev = last.get(s);
       last.set(s, now);
-      if (!desktop?.notify || prev === undefined || prev === now) continue;
+      if (prev === undefined || prev === now) continue;
       untracked(() => {
         // In that tab's own voice (its workspace's theme), not the one on screen.
         const id = theme.flairFor(agent.workspaceThemes()[s.workspaceId]) as keyof typeof NOTIFY | '';
@@ -59,9 +72,9 @@ export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<
         const emoji = theme.themes.find((x) => x.id === id)?.emoji ?? '';
         const title = (line: string | undefined, plain: string) => (line ? `${emoji} ${line}` : plain);
         const name = nameOf(s.workspaceId);
-        if (now === 'needs-you') desktop!.notify!({ title: title(v?.needsYou, 'Claude needs you'), body: `${name}: approve a change or answer a question.`, workspaceId: s.workspaceId });
-        else if (prev === 'working' && (now === 'done' || now === 'idle')) desktop!.notify!({ title: title(v?.done, 'Claude is done'), body: name, workspaceId: s.workspaceId });
-        else if (prev === 'working' && now === 'error') desktop!.notify!({ title: title(v?.error, 'Claude stopped with an error'), body: name, workspaceId: s.workspaceId });
+        if (now === 'needs-you') notify({ title: title(v?.needsYou, 'Claude needs you'), body: `${name}: approve a change or answer a question.`, workspaceId: s.workspaceId });
+        else if (prev === 'working' && (now === 'done' || now === 'idle')) notify({ title: title(v?.done, 'Claude is done'), body: name, workspaceId: s.workspaceId });
+        else if (prev === 'working' && now === 'error') notify({ title: title(v?.error, 'Claude stopped with an error'), body: name, workspaceId: s.workspaceId });
       });
     }
     for (const s of [...last.keys()]) if (!tabs.includes(s)) last.delete(s);
@@ -70,6 +83,25 @@ export function setupTabStatus(nameOf: (workspaceId: string) => string): Signal<
   desktop?.onActivate?.((id) => { const s = agent.tabs().find((t) => t.workspaceId === id); if (s) agent.activate(s); });
 
   return state;
+}
+
+/** A short, soft two-note chime (made in the browser; no sound file). */
+export function chime() {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [[659.25, 0], [987.77, 0.13]].forEach(([f, at]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      const t = ctx.currentTime + at;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      o.connect(g).connect(ctx.destination);
+      o.start(t); o.stop(t + 0.5);
+    });
+    setTimeout(() => void ctx.close(), 1200);
+  } catch { /* no audio here */ }
 }
 
 function setFavicon(emoji: string, c: { panel: string; accent: string; yellow: string; green: string; red: string; muted: string; bg: string }, s: TabState) {

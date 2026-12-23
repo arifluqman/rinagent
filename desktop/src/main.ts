@@ -258,18 +258,18 @@ ipcMain.on("rinagent:status", (_e, msg: StatusMsg) => {
 });
 
 // A notification for one workspace tab; clicking it brings RinAgent forward on that tab.
-ipcMain.on("rinagent:notify", (_e, n: { title?: unknown; body?: unknown; workspaceId?: unknown }) => {
+ipcMain.on("rinagent:notify", (_e, n: { title?: unknown; body?: unknown; workspaceId?: unknown; silent?: unknown }) => {
   if (!win || win.isFocused() || !Notification.isSupported() || !n) return;
   const id = typeof n.workspaceId === "string" ? n.workspaceId.slice(0, 200) : undefined;
-  notify(String(n.title ?? "RinAgent").slice(0, 120), String(n.body ?? "").slice(0, 240), id);
+  notify(String(n.title ?? "RinAgent").slice(0, 120), String(n.body ?? "").slice(0, 240), id, n.silent === true);
 });
 
 function describe(s: TabState) {
   return { idle: "", working: "Working", "needs-you": "Needs you", done: "Done", error: "Error", disconnected: "Disconnected" }[s];
 }
 
-function notify(title: string, body: string, workspaceId?: string) {
-  const n = new Notification({ title, body, icon: path.join(appRoot, "build", "icon.png"), silent: false });
+function notify(title: string, body: string, workspaceId?: string, silent = false) {
+  const n = new Notification({ title, body, icon: path.join(appRoot, "build", "icon.png"), silent });
   n.on("click", () => {
     if (!win) return;
     if (win.isMinimized()) win.restore();

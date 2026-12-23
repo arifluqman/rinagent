@@ -12,6 +12,8 @@ const COMPACT_KEY = 'rinagent.autocompact';
 const DOCK_KEY = 'rinagent.panels.dock';
 const DOCK_W_KEY = 'rinagent.panels.width';
 const FOCUS_KEY = 'rinagent.focus';
+const NOTIFY_KEY = 'rinagent.notify';
+const SOUND_KEY = 'rinagent.notify.sound';
 const VOICE_KEY = 'rinagent.voice';
 const VOICE_LEVEL_KEY = 'rinagent.voice.level';
 
@@ -85,6 +87,10 @@ export class ThemeService {
   readonly dockWidth = signal<number>(readNumber(DOCK_W_KEY, 460, 300, 2000));
   /** Focus mode: the top bars are hidden so the conversation gets the room. */
   readonly focus = signal<boolean>(read(FOCUS_KEY, ['on', 'off'] as const, 'off') === 'on');
+  /** Tell me when a tab finishes or needs me while I'm in another window (a Windows notification). */
+  readonly notify = signal<boolean>(read(NOTIFY_KEY, ['on', 'off'] as const, 'on') === 'on');
+  /** Also play a short sound with those notifications. */
+  readonly notifySound = signal<boolean>(read(SOUND_KEY, ['on', 'off'] as const, 'off') === 'on');
 
   /** "Claude's voice": 'theme' = Claude chats in the manner of the theme's member; 'normal' = as usual. */
   readonly voice = signal<'normal' | 'theme'>(read(VOICE_KEY, ['normal', 'theme'] as const, 'normal'));
@@ -115,6 +121,8 @@ export class ThemeService {
     effect(() => write(DOCK_KEY, this.dock()));
     effect(() => write(DOCK_W_KEY, String(Math.round(this.dockWidth()))));
     effect(() => write(FOCUS_KEY, this.focus() ? 'on' : 'off'));
+    effect(() => write(NOTIFY_KEY, this.notify() ? 'on' : 'off'));
+    effect(() => write(SOUND_KEY, this.notifySound() ? 'on' : 'off'));
     effect(() => write(VOICE_KEY, this.voice()));
     effect(() => write(VOICE_LEVEL_KEY, this.voiceLevel()));
     effect(() => write(KEY, this.id()));

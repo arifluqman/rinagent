@@ -347,6 +347,13 @@ export class AgentSession {
     this.closeSession();
   }
 
+  /** After a reconnect: the next prompt resumes this conversation (the page still shows it, so nothing is sent). */
+  continueFrom(sessionId: string) {
+    if (this.turn) return;
+    this.closeSession();
+    this.sessionId = sessionId;
+  }
+
   /** Continue an earlier conversation: the next prompt resumes it, and its transcript is sent to the UI. */
   async resume(sessionId: string) {
     if (this.turn) return this.send({ type: "error", message: "Stop the current run before opening another session." });

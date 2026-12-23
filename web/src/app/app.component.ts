@@ -3,7 +3,9 @@ import { TipDirective } from './tip.directive';
 import { ChangeDetectorRef, Component, ElementRef, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe, NgTemplateOutlet } from '@angular/common';
-import { AgentService, CommitNote, Entry, ImpactKind, MODE_NAMES, PermissionMode, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
+import { AgentService, CommitNote, Entry, ImpactKind, MODE_NAMES, PermissionMode, SessionSummary, TurnFile, Workspace, ago, isOpen, toolSummary } from './agent.service';
+import { Command, CommandBoxComponent } from './command-box.component';
+import { SettingsPanelComponent } from './settings.component';
 import { EDITORS, firstChangedLine, joinPath } from './editor';
 import { OpenerService } from './opener.service';
 import { SessionState, WorkspaceSession } from './session';
@@ -36,7 +38,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [FormsModule, TipDirective, LoadingComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
+  imports: [FormsModule, TipDirective, LoadingComponent, CommandBoxComponent, SettingsPanelComponent, JsonPipe, NgTemplateOutlet, MentionInputComponent, IconComponent, CodeMapPanelComponent, MapViewComponent, WorkspaceEditorComponent, TaskDialogComponent,
     DiffViewComponent, MarkdownPipe, QuestionCardComponent, ChangesPanelComponent, HistoryPanelComponent, HelpPanelComponent, ThemePickerComponent],
   template: `
     @if (serverProblem()) {
@@ -101,13 +103,32 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       </button>
       <button (click)="panel.set('history')" [disabled]="!workspaceId() || agent.busy()" title="Open an earlier conversation"><app-icon name="history" /> History</button>
       <button (click)="agent.newSession()" [disabled]="agent.busy() || !agent.active()" title="Start a fresh conversation"><app-icon name="message-square-plus" /> New session</button>
+      <button (click)="openCommands()" class="cmdk" tip="Go to a tab, a conversation, a file or an action (Ctrl+K)" aria-label="Go to or do anything (Ctrl+K)"><app-icon name="command" /><kbd>Ctrl K</kbd></button>
       <button (click)="panel.set('help')" title="How to use RinAgent"><app-icon name="circle-help" /> Help</button>
       <button (click)="theme.focus.set(true)" title="Focus mode: hide these bars so the conversation gets the room (Ctrl+Shift+F)" aria-label="Focus mode">⤢</button>
       @if (twentyFive()) {
         <span class="tf" [title]="twentyFiveLine()" aria-label="It's 25:00">🕐 25:00</span>
       }
-      <app-theme-picker />
+      <app-theme-picker (settings)="panel.set('settings')" />
     </header>
+
+    @if (cmdOpen()) {
+      <app-command-box [commands]="commands()" [searchFiles]="findFiles" [seed]="takeSeed" (mention)="composer?.insert($event)" (closed)="cmdOpen.set(false)" />
+    }
+
+    @if (agent.reconnect(); as r) {
+      <div class="conn-bar" role="alert">
+        <app-icon name="wifi-off" />
+        <span>Lost the connection to RinAgent.
+          @if (reconnectSecs(r.at) > 0) { Trying again in {{ reconnectSecs(r.at) }}s. } @else { Trying again… }
+          Your conversation and what you've typed are kept.
+          @if (r.tries >= 4) { <span class="muted">Is RinAgent still running? Start it again ({{ isDesktop ? 'reopen the app' : 'run start.ps1' }}); this page reconnects by itself.</span> }
+        </span>
+        <button (click)="agent.retryNow()">Try now</button>
+      </div>
+    } @else if (agent.reconnected()) {
+      <div class="conn-bar ok" role="status"><app-icon name="refresh-cw" /> <span>Reconnected. Your next message carries on the conversation.</span></div>
+    }
 
     @if (activeClashes().length) {
       <div class="clash-bar" role="status">
@@ -229,6 +250,19 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     }
     <main #scroller [class.motif]="!agent.entries().length && !!workspaceId() && !agent.opening()" [style.--motif]="motifBg()"
       [class.opening]="!!agent.opening()" [attr.aria-busy]="!!agent.opening()">
+      @if (searchOpen()) {
+        <div class="search-wrap">
+          <div class="searchbar" role="search">
+            <app-icon name="search" />
+            <input #findBox [value]="searchQ()" (input)="setSearch(findBox.value)" (keydown)="searchKey($event)"
+              placeholder="Search this conversation" aria-label="Search this conversation" spellcheck="false" />
+            <span class="count" aria-live="polite">@if (searchQ().trim()) { {{ searchMatches().length ? (searchPos() + 1) + ' of ' + searchMatches().length : 'No matches' }} }</span>
+            <button class="ic" (click)="stepSearch(-1)" [disabled]="!searchMatches().length" aria-label="Previous match (Shift+Enter)"><app-icon name="chevron-up" /></button>
+            <button class="ic" (click)="stepSearch(1)" [disabled]="!searchMatches().length" aria-label="Next match (Enter)"><app-icon name="chevron-down" /></button>
+            <button class="ic" (click)="closeSearch()" aria-label="Close search (Esc)"><app-icon name="x" /></button>
+          </div>
+        </div>
+      }
       @if (agent.opening(); as o) {
         <div class="opening-wrap">
           <div class="opening-card" role="status">
@@ -291,7 +325,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
         }
       }
       <ng-template #entryTpl let-e>
-        <div class="entry" [class.enter]="!e.quiet && e.kind !== 'permission' && e.kind !== 'question'"
+        <div class="entry" [attr.data-i]="entryIndex().get(e)" [class.hit]="searchHit() === entryIndex().get(e)" [class.enter]="!e.quiet && e.kind !== 'permission' && e.kind !== 'question'"
              [class.attention]="!e.quiet && ((e.kind === 'permission' && !e.answered) || (e.kind === 'question' && !e.answers))">
         @switch (e.kind) {
           @case ('user') {
@@ -379,6 +413,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
                     </button>
                   }
                   <button (click)="agent.answer(e, false)">Deny <kbd>D</kbd></button>
+                  <span class="kbd-hint">While typing: <kbd>Alt+Y</kbd> allow · <kbd>Alt+N</kbd> deny</span>
                 </div>
               }
             </div>
@@ -481,7 +516,20 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       @if (agent.modeNote()) {
         <div class="mode-note" role="status"><app-icon name="triangle-alert" /> {{ agent.modeNote() }} <button class="x" (click)="agent.clearModeNote()" aria-label="Dismiss"><app-icon name="x" /></button></div>
       }
-      <app-mention-input #input [disabled]="agent.busy() || !agent.connected() || !!agent.opening()" (submitted)="agent.prompt($event)" [beforeSend]="checkSend" />
+      @if (agent.queued(); as q) {
+        <div class="queued" role="status">
+          <app-icon name="clock" />
+          <div class="q-body">
+            <div class="q-head">Queued: sends when Claude finishes</div>
+            <div class="q-text">{{ q.text || '(pictures only)' }}@if (q.images?.length) { <span class="muted"> · {{ q.images!.length }} picture{{ q.images!.length === 1 ? '' : 's' }}</span> }</div>
+          </div>
+          <button (click)="editQueued()" tip="Put it back in the message box to change it">Edit</button>
+          <button (click)="agent.stopAndSend()" tip="Stop Claude now; this message goes out as soon as it has stopped">Stop and send now</button>
+          <button class="x" (click)="agent.clearQueued()" aria-label="Cancel the queued message" tip="Cancel the queued message"><app-icon name="x" /></button>
+        </div>
+      }
+      <app-mention-input #input [disabled]="!agent.connected() || !!agent.opening()" (submitted)="send($event)" [beforeSend]="checkSend" (changed)="draftChanged()"
+        [placeholder]="agent.busy() ? (agent.queued() ? 'Add to the queued message…' : 'Claude is working. Type your next message: it goes out when Claude finishes…') : ''" />
       @if (ctx(); as c) {
         <div class="ctxmeter" [class.warn]="c.level === 'warn'" [class.over]="c.level === 'over'" [title]="c.title">
           <div class="ctx-top">
@@ -519,6 +567,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     }
     @switch (panel()) {
       @case ('changes') { <app-changes-panel (closed)="panel.set(null)" (around)="mapView.set($event)" (ask)="askFromChanges($event)" /> }
+      @case ('settings') { <app-settings-panel (closed)="panel.set(null)" /> }
       @case ('history') { <app-history-panel (closed)="panel.set(null)" (pick)="resume($event)" /> }
       @case ('help') { <app-help-panel (closed)="panel.set(null)" /> }
       @default {}
@@ -762,6 +811,32 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
       .opening-card { animation-duration: 0s; }
       .oc-bar.reading i { animation: none; width: 100% !important; opacity: .5; }
     }
+    .conn-bar { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 13px; color: var(--text);
+      background: color-mix(in srgb, var(--red) 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--red) 45%, transparent); }
+    .conn-bar > app-icon { color: var(--red); flex: none; }
+    .conn-bar > span { flex: 1; }
+    .conn-bar .muted { display: block; font-size: 12px; margin-top: 2px; }
+    .conn-bar button { font-size: 12px; padding: 2px 10px; flex: none; }
+    .conn-bar.ok { background: color-mix(in srgb, var(--green) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--green) 40%, transparent); }
+    .conn-bar.ok > app-icon { color: var(--green); }
+    .queued { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; margin-bottom: 6px; border-radius: 8px;
+      border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); font-size: 12.5px; }
+    .queued > app-icon { color: var(--accent); }
+    .queued .q-body { flex: 1; min-width: 0; }
+    .queued .q-head { color: var(--muted); font-size: 11.5px; }
+    .queued .q-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+    .queued button { font-size: 12px; padding: 2px 9px; }
+    .queued button.x { border: none; background: none; color: var(--muted); padding: 2px 4px; }
+    .search-wrap { position: sticky; top: 0; z-index: 6; display: flex; justify-content: flex-end; align-items: flex-start; height: 0; }
+    .searchbar { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 5px 6px 5px 10px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); color: var(--muted); }
+    .searchbar input { width: 220px; border: none; outline: none; background: none; color: var(--text); font: inherit; font-size: 13px; }
+    .searchbar .count { font-size: 12px; min-width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+    .searchbar .ic { border: none; background: none; padding: 2px 4px; color: var(--muted); }
+    .searchbar .ic:hover:not(:disabled) { color: var(--text); }
+    .entry.hit { outline: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 4px; border-radius: 6px; }
+    ::highlight(rin-find) { background: color-mix(in srgb, var(--yellow) 35%, transparent); color: inherit; }
+    ::highlight(rin-find-current) { background: var(--accent); color: var(--bg); }
     .impact-note { display: flex; gap: 9px; font-size: 12.5px; padding: 8px 11px; border: 1px solid var(--border); border-left: 3px solid var(--yellow);
       border-radius: 6px; background: var(--panel); max-width: 760px; }
     .impact-note .ico { color: var(--yellow); padding-top: 1px; }
@@ -774,6 +849,8 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     .compact-line .ico.spin { animation: spin 1.6s linear infinite; }
     .compact-line.failed { color: var(--red); }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .kbd-hint { font-size: 11.5px; color: var(--muted); margin-left: auto; }
+    .kbd-hint kbd { margin-left: 2px; }
     kbd { font-family: var(--mono); font-size: 10.5px; padding: 0 4px; margin-left: 4px; border: 1px solid var(--border);
       border-bottom-width: 2px; border-radius: 4px; color: var(--muted); background: var(--bg); }
     .tool-head .open { margin-left: 8px; padding: 0 8px; font-size: 11.5px; line-height: 18px; align-self: center; }
@@ -817,7 +894,7 @@ import { GREETING, STATUS_VERB, TWENTY_FIVE, isTwentyFive, motif } from './night
     footer app-mention-input { flex: 1; }
   `],
   host: {
-    '(document:keydown.escape)': 'agent.busy() && agent.interrupt()',
+    '(document:keydown.escape)': 'onEscape()',
     '(document:keydown)': 'onKey($event)',
     '(document:keydown.control.shift.f)': 'toggleFocus($event)',
     '(document:click)': 'plusOpen.set(false)',
@@ -893,6 +970,198 @@ export class AppComponent {
   };
 
   checkSend = () => this.checkClash('send');
+
+  // ---- Ctrl+F: search this conversation (all of it: folded steps and earlier steps too) ----
+  searchOpen = signal(false);
+  searchQ = signal('');
+  searchPos = signal(0);
+  /** The entry the current match is in (its index), outlined. */
+  searchHit = signal<number | null>(null);
+  @ViewChild('findBox') private findBox?: ElementRef<HTMLInputElement>;
+  private searchTimer?: ReturnType<typeof setTimeout>;
+  /** Each entry's position in the conversation (for jumping to it). */
+  entryIndex = computed(() => new Map(this.agent.entries().map((e, i) => [e, i] as const)));
+  /** Indexes of the entries matching the search, oldest first. */
+  searchMatches = computed(() => {
+    const q = this.searchQ().trim().toLowerCase();
+    if (!q) return [] as number[];
+    const out: number[] = [];
+    this.agent.entries().forEach((e, i) => { if (entryText(e).toLowerCase().includes(q)) out.push(i); });
+    return out;
+  });
+  openSearch() {
+    this.searchOpen.set(true);
+    setTimeout(() => { this.findBox?.nativeElement.focus(); this.findBox?.nativeElement.select(); });
+  }
+  closeSearch() {
+    this.searchOpen.set(false);
+    this.searchHit.set(null);
+    clearHighlights();
+  }
+  setSearch(q: string) {
+    this.searchQ.set(q);
+    clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => {
+      const m = this.searchMatches();
+      this.searchPos.set(Math.max(0, m.length - 1)); // the newest match first
+      this.goToMatch();
+    }, 150);
+  }
+  searchKey(ev: KeyboardEvent) {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.closeSearch(); return; }
+    if (ev.key === 'Enter') { ev.preventDefault(); this.stepSearch(ev.shiftKey ? 1 : -1); } // Enter: older, like reading back
+  }
+  stepSearch(d: number) {
+    const n = this.searchMatches().length;
+    if (!n) return;
+    this.searchPos.set((this.searchPos() + d + n) % n);
+    this.goToMatch();
+  }
+  /** Shows the current match: unfolds its steps or shows earlier steps if needed, scrolls to it, highlights the words. */
+  private goToMatch() {
+    const i = this.searchMatches()[this.searchPos()];
+    if (i === undefined) { this.searchHit.set(null); this.highlight(); return; }
+    const entry = this.agent.entries()[i];
+    const view = this.view();
+    const at = view.findIndex((v) => v.entry === entry || v.group?.entries.includes(entry));
+    if (at >= 0) {
+      const item = view[at];
+      if (item.group && !this.expanded().has(item.key)) this.expanded.update((s) => new Set(s).add(item.key));
+      const hidden = view.length - this.showLimit();
+      if (at < hidden) { this.keepScroll = true; this.showLimit.set(view.length - at + 5); }
+    }
+    this.searchHit.set(i);
+    setTimeout(() => {
+      const el = this.scroller?.nativeElement.querySelector(`[data-i="${i}"]`);
+      el?.scrollIntoView({ block: 'center' });
+      this.highlight();
+      this.keepScroll = false;
+    }, 60);
+  }
+  /** Marks every occurrence on screen (CSS highlights: no change to the page's text). */
+  private highlight() {
+    clearHighlights();
+    const q = this.searchQ().trim().toLowerCase(), root = this.scroller?.nativeElement;
+    const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+    const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+    if (!q || !root || !H || !reg) return;
+    const ranges: Range[] = [], current: Range[] = [];
+    const hit = this.searchHit();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if ((n.parentElement?.closest('.search-wrap, .opening-wrap'))) continue;
+      const text = (n.textContent ?? '').toLowerCase();
+      for (let k = text.indexOf(q); k >= 0; k = text.indexOf(q, k + q.length)) {
+        const r = document.createRange();
+        r.setStart(n, k); r.setEnd(n, k + q.length);
+        (hit !== null && n.parentElement?.closest(`[data-i="${hit}"]`) ? current : ranges).push(r);
+        if (ranges.length + current.length > 2000) break;
+      }
+    }
+    reg.set('rin-find', new H(...ranges));
+    reg.set('rin-find-current', new H(...current));
+  }
+
+  // ---- lost connection: a countdown to the next try ----
+  private connTick = signal(Date.now());
+  reconnectSecs(at: number) { return Math.max(0, Math.ceil((at - this.connTick()) / 1000)); }
+
+  // ---- Ctrl+K: one box to go anywhere or do anything ----
+  cmdOpen = signal(false);
+  private cmdSessions = signal<SessionSummary[]>([]);
+  findFiles = (q: string) => this.agent.searchFiles(q);
+  /** Letters typed right after Ctrl+K, before the box is on screen. */
+  private cmdSeed = '';
+  takeSeed = () => { const s = this.cmdSeed; this.cmdSeed = ''; return s; };
+  openCommands() {
+    this.cmdSeed = '';
+    this.cmdOpen.set(true);
+    if (this.workspaceId()) this.agent.sessions().subscribe({ next: (s) => this.cmdSessions.set(s), error: () => this.cmdSessions.set([]) });
+  }
+  /** Esc: closes the Ctrl+K box or the search first; otherwise stops Claude, as before. */
+  onEscape() {
+    if (this.cmdOpen() || this.searchOpen()) return; // they close themselves
+    if (this.agent.busy()) this.agent.interrupt();
+  }
+  commands = computed<Command[]>(() => {
+    const out: Command[] = [];
+    const ws = this.workspaceId(), busy = this.agent.busy();
+    this.agent.tabs().forEach((s, i) => {
+      if (s === this.agent.active()) return;
+      out.push({ id: 'tab:' + s.workspaceId, group: 'Open tabs', label: this.tabName(s.workspaceId), icon: 'folder',
+        detail: ({ working: 'working', 'needs-you': 'needs you', done: 'done', error: 'error', disconnected: 'disconnected', idle: '' } as Record<string, string>)[s.state()],
+        key: i < 9 ? `Alt+${i + 1}` : undefined, run: () => this.agent.activate(s) });
+    });
+    const open = new Set(this.agent.tabs().map((s) => s.workspaceId));
+    for (const w of this.ordered()) if (!open.has(w.id)) {
+      out.push({ id: 'ws:' + w.id, group: 'Workspaces', label: w.task ? w.task.name : w.name, detail: w.task ? 'task' : '', icon: w.task ? 'git-branch' : 'folder', run: () => this.open(w.id) });
+    }
+    if (ws && !busy) for (const s of this.cmdSessions().slice(0, 30)) {
+      if (s.sessionId === this.agent.sessionId()) continue;
+      out.push({ id: 'conv:' + s.sessionId, group: 'Conversations', label: s.title || 'Untitled conversation', detail: ago(s.lastModified, Date.now()),
+        icon: 'history', keywords: 'conversation history resume', run: () => this.resume(s) });
+    }
+    const act = (id: string, label: string, icon: IconName, run: () => void, extra: Partial<Command> = {}) =>
+      out.push({ id: 'act:' + id, group: 'Actions', label, icon, run, ...extra });
+    if (ws) {
+      act('changes', 'Changes: review and commit', 'git-compare', () => this.panel.set('changes'), { keywords: 'diff uncommitted commit' });
+      act('find', 'Search this conversation', 'search', () => this.openSearch(), { key: 'Ctrl+F', keywords: 'find' });
+      if (!busy) act('history', 'History: open an earlier conversation', 'history', () => this.panel.set('history'));
+      if (!busy) act('new', 'New session', 'message-square-plus', () => this.agent.newSession(), { keywords: 'fresh conversation clear' });
+      if (busy) act('stop', 'Stop Claude', 'x', () => this.agent.interrupt(), { key: 'Esc' });
+      if (!busy && this.agent.entries().length) act('compact', 'Compact the conversation', 'rows-3', () => this.agent.compact(), { keywords: 'summary context smaller' });
+      if (this.wsOf(ws)?.codeMap) act('map', 'Code map', 'map', () => this.panel.set('codemap'), { keywords: 'graphify impact' });
+      act('files', 'Refresh the @ file list', 'refresh-cw', () => this.agent.refreshFiles().subscribe(), { keywords: 'mention index' });
+      act('edit', 'Edit this workspace', 'pencil', () => this.editing.set(ws), { keywords: 'folders repos settings' });
+      act('task', 'New task (its own branch)', 'git-branch-plus', () => this.creatingTask.set(true), { keywords: 'branch worktree ticket' });
+    }
+    act('newws', 'New workspace…', 'plus', () => this.editing.set(''));
+    act('focus', this.theme.focus() ? 'Leave focus mode' : 'Focus mode', 'panel-right', () => this.theme.focus.set(!this.theme.focus()), { key: 'Ctrl+Shift+F' });
+    act('settings', 'Settings', 'settings', () => this.panel.set('settings'), { keywords: 'preferences options notifications sound editor voice' });
+    act('help', 'Help', 'circle-help', () => this.panel.set('help'), { keywords: 'guide how' });
+    const own = ws ? this.agent.workspaceThemes()[ws] : undefined;
+    for (const t of this.theme.themes) if (t.id !== this.theme.id()) {
+      out.push({ id: 'theme:' + t.id, group: 'Theme', label: `${t.emoji} ${t.name}`, icon: 'palette', keywords: 'theme colour color',
+        run: () => (ws && own ? this.agent.setWorkspaceTheme(ws, t.id) : this.theme.set(t.id)) });
+    }
+    return out;
+  });
+  /** Enter in the message box: straight to Claude, or queued while Claude is working. */
+  send(msg: { text: string; images?: PromptImage[] }) {
+    if (this.agent.busy() || this.agent.queued()) this.agent.queue(msg);
+    else this.agent.prompt(msg);
+  }
+  // ---- drafts: what you've typed (and pasted) belongs to its tab, and survives a reload or crash ----
+  private draftWs = '';
+  private draftTimer?: ReturnType<typeof setTimeout>;
+  private draftKey = (ws: string) => `rinagent.draft.${ws}`;
+  draftChanged() { clearTimeout(this.draftTimer); this.draftTimer = setTimeout(() => this.saveDraft(this.draftWs), 300); }
+  private saveDraft(ws: string) {
+    if (!ws || !this.composer) return;
+    clearTimeout(this.draftTimer);
+    const d = this.composer.draft();
+    try {
+      if (!d.text.trim() && !d.images.length) { localStorage.removeItem(this.draftKey(ws)); return; }
+      let json = JSON.stringify(d);
+      // pictures can be big: keep the text if they don't fit
+      if (json.length > 2_500_000) json = JSON.stringify({ text: d.text, images: [] });
+      localStorage.setItem(this.draftKey(ws), json);
+    } catch { /* storage full or unavailable: the draft just isn't kept */ }
+  }
+  private loadDraft(ws: string) {
+    let d: { text: string; images?: PromptImage[] } | null = null;
+    try { const raw = ws ? localStorage.getItem(this.draftKey(ws)) : null; d = raw ? JSON.parse(raw) : null; } catch { d = null; }
+    this.composer?.setDraft(d);
+  }
+
+  /** Queued message back into the box to edit (it's no longer queued). */
+  editQueued() {
+    const q = this.agent.queued();
+    if (!q) return;
+    this.agent.clearQueued();
+    this.composer?.prefill(q.text);
+    if (q.images?.length) this.composer?.restoreImages(q.images);
+  }
 
   // ---- the open conversation's name ----
   renaming = signal(false);
@@ -989,7 +1258,7 @@ export class AppComponent {
   /** Stripe colour of the open workspace/task (none if it has no colour). */
   wsColor = computed(() => { const c = this.current()?.color; return c ? COLOR_HEX[c] : ''; });
   serverProblem = signal('');
-  panel = signal<'changes' | 'history' | 'help' | 'codemap' | null>(null);
+  panel = signal<'changes' | 'history' | 'help' | 'codemap' | 'settings' | null>(null);
   codemap = inject(CodeMapService);
   /** RinAgent's own map view ("Draw around it"), open over the window. */
   mapView = signal<{ q: string; depth: number } | null>(null);
@@ -1152,11 +1421,29 @@ export class AppComponent {
 
   /**
    * Approval cards from the keyboard: A = allow, Shift+A = the first "always allow" choice, D = deny
-   * (on a plan: A = approve, D = keep planning). The message box is disabled while Claude works, so these
-   * don't clash with typing; they're ignored inside other text fields, while a panel or dialog is open,
+   * (on a plan: A = approve, D = keep planning); inside a text field (the message box stays usable while Claude
+   * works) Alt+Y / Alt+Shift+Y / Alt+N instead. They're ignored while a panel or dialog is open,
    * and for a moment after a card appears, so a key pressed just then doesn't answer it by accident.
    */
   onKey(ev: KeyboardEvent) {
+    // Typed right after Ctrl+K, before the box has appeared: keep those letters for it.
+    if (this.cmdOpen() && !document.querySelector('app-command-box input') && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      this.cmdSeed += ev.key;
+      return;
+    }
+    // Ctrl+K: the go-anywhere box. Ctrl+F: search the conversation (when no dialog or floating panel is in the way).
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && (ev.key === 'k' || ev.key === 'K')) {
+      ev.preventDefault();
+      this.cmdOpen() ? this.cmdOpen.set(false) : this.openCommands();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && (ev.key === 'f' || ev.key === 'F')
+      && this.workspaceId() && !this.cmdOpen() && this.editing() === null && !this.creatingTask() && (!this.panel() || this.theme.dock() === 'dock')) {
+      ev.preventDefault();
+      this.openSearch();
+      return;
+    }
     // Tabs: Alt+1…9 everywhere; Ctrl+Tab / Ctrl+Shift+Tab where the browser lets the page have it (the desktop app).
     if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^[1-9]$/.test(ev.key)) {
       const s = this.agent.tabs()[+ev.key - 1];
@@ -1168,11 +1455,16 @@ export class AppComponent {
       if (list.length > 1) { ev.preventDefault(); this.agent.activate(list[(i + (ev.shiftKey ? -1 : 1) + list.length) % list.length]); }
       return;
     }
-    if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
-    const key = ev.key.toLowerCase();
-    if (key !== 'a' && key !== 'd') return;
-    const t = ev.target as HTMLElement | null;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    // While typing (the message box stays usable while Claude works): Alt+Y allow, Alt+Shift+Y always allow, Alt+N deny.
+    let key = '';
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.repeat && (ev.code === 'KeyY' || ev.code === 'KeyN')) key = ev.code === 'KeyY' ? 'a' : 'd';
+    else {
+      if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
+      key = ev.key.toLowerCase();
+      if (key !== 'a' && key !== 'd') return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    }
     if ((this.panel() && this.theme.dock() !== 'dock') || this.editing() !== null || this.creatingTask()) return;
     const card = [...this.agent.entries()].reverse()
       .find((x): x is Extract<Entry, { kind: 'permission' }> => x.kind === 'permission' && !x.answered);
@@ -1266,6 +1558,18 @@ export class AppComponent {
       const t = setTimeout(() => this.startingShown.set(step), 600);
       onCleanup(() => clearTimeout(t));
     });
+    // Switching tabs: keep the box's draft with the tab it was typed in, and bring back the new tab's own.
+    effect(() => {
+      const ws = this.workspaceId() ?? '';
+      untracked(() => setTimeout(() => {
+        if (ws === this.draftWs) return;
+        if (this.draftWs) this.saveDraft(this.draftWs);
+        this.draftWs = ws;
+        this.loadDraft(ws);
+      }));
+    });
+    window.addEventListener('beforeunload', () => this.saveDraft(this.draftWs));
+    setInterval(() => { if (this.agent.reconnect()) this.connTick.set(Date.now()); }, 500);
     this.checkServer();
     this.restoreTabs();
     // keep the transcript scrolled to the bottom
@@ -1390,3 +1694,17 @@ function nightKey() {
 function readNightKey() {
   try { return localStorage.getItem('rinagent.25') ?? ''; } catch { return ''; }
 }
+
+/** The searchable text of a conversation entry (what it says, and for a step its command, file, result). */
+function entryText(e: Entry): string {
+  switch (e.kind) {
+    case 'user': case 'text': case 'error': case 'reaction': return e.text;
+    case 'tool': return `${e.name} ${stringify(e.input)} ${e.result ?? ''}`;
+    case 'permission': return `${e.toolName} ${stringify(e.input)}`;
+    case 'question': return e.questions.map((q) => `${q.header} ${q.question} ${q.options.map((o) => o.label).join(' ')}`).join(' ');
+    case 'turn': return e.files.map((f) => f.path).join(' ');
+    default: return '';
+  }
+}
+function stringify(v: unknown): string { try { return typeof v === 'string' ? v : JSON.stringify(v) ?? ''; } catch { return ''; } }
+function clearHighlights() { (CSS as unknown as { highlights?: Map<string, unknown> }).highlights?.delete('rin-find'); (CSS as unknown as { highlights?: Map<string, unknown> }).highlights?.delete('rin-find-current'); }

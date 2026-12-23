@@ -383,7 +383,7 @@ ${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
 
   // ---------- WebSocket: one agent session per connection ----------
   type ClientMsg =
-    | { type: "open"; workspaceId: string; autoCompactAt?: number; persona?: string; voiceLevel?: string }
+    | { type: "open"; workspaceId: string; autoCompactAt?: number; persona?: string; voiceLevel?: string; sessionId?: string }
     | { type: "prompt"; text: string; images?: unknown; persona?: string; voiceLevel?: string }
     | { type: "permission"; id: string; allow: boolean; always?: number }
     | { type: "interrupt" }
@@ -432,6 +432,8 @@ ${sugg.length ? `<p>Did you mean: ${sugg.map(link).join(", ")}?</p>` : ""}
           session.announceMode();
           if (typeof msg.autoCompactAt === "number") session.setAutoCompact(msg.autoCompactAt);
           session.setPersona(msg.persona, msg.voiceLevel);
+          // Reconnecting after a lost connection: carry on the conversation that's on screen (no replay).
+          if (typeof msg.sessionId === "string" && /^[\w-]{8,80}$/.test(msg.sessionId)) session.continueFrom(msg.sessionId);
           stopWatchers = await Promise.all(ws.roots.map((r) => watchRepo(r.path, pushStatus)));
           await pushStatus();
           break;

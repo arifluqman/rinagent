@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Output, computed, inject, signal } from '@angular/core';
 import { ThemeService } from './theme.service';
 import { Theme } from './themes';
 import { EDITORS, editorName } from './editor';
@@ -17,6 +17,7 @@ import type { VoiceLevel } from './theme.service';
     @if (open()) {
       <div class="menu">
         <div class="settings">
+          <button class="all" (click)="open.set(false); settings.emit()">All settings (notifications, keyboard…)</button>
           <div class="setting">
             <span>Text font</span>
             <div class="seg" role="radiogroup" aria-label="Text font">
@@ -123,6 +124,7 @@ import type { VoiceLevel } from './theme.service';
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px #000a; }
     .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
     .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+    .all { align-self: flex-end; border: none; background: none; padding: 0 0 4px; font-size: 12px; color: var(--accent); text-decoration: underline; cursor: pointer; }
     .setting.scope { padding: 8px 2px 2px; border-top: 1px solid var(--border); margin-top: 4px; }
     .ed { font-size: 12.5px; padding: 3px 6px; }
     .cost-hint { margin: -2px 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--muted); white-space: normal; }
@@ -157,6 +159,8 @@ import type { VoiceLevel } from './theme.service';
   },
 })
 export class ThemePickerComponent {
+  /** "All settings": open the Settings page. */
+  @Output() settings = new EventEmitter<void>();
   editors = EDITORS;
 
   /** Voice strength: what each level does, and a rough idea of the tokens it adds. */

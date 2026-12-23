@@ -122,6 +122,10 @@ export class AgentService {
 
   // ---- the active tab, as the rest of the page sees it ----
   readonly entries = computed(() => this.active()?.entries() ?? []);
+  /** Lost the connection: next try and tries so far (see Session.reconnect). */
+  readonly reconnect = computed(() => this.active()?.reconnect() ?? null);
+  readonly reconnected = computed(() => this.active()?.reconnected() ?? false);
+  retryNow() { this.active()?.retryNow(); }
   readonly roots = computed(() => this.active()?.roots() ?? []);
   readonly busy = computed(() => this.active()?.busy() ?? false);
   readonly starting = computed(() => this.active()?.starting() ?? null);
@@ -230,6 +234,11 @@ export class AgentService {
   }
 
   prompt(msg: { text: string; images?: PromptImage[] }) { this.active()?.prompt(msg); }
+  /** While Claude works: hold the message and send it when Claude finishes. */
+  queue(msg: { text: string; images?: PromptImage[] }) { this.active()?.queue(msg); }
+  readonly queued = computed(() => this.active()?.queued() ?? null);
+  clearQueued() { this.active()?.queued.set(null); }
+  stopAndSend() { this.active()?.stopAndSend(); }
   /** Switch permission mode; works while Claude is working too. */
   setMode(mode: PermissionMode) { this.active()?.setMode(mode); }
   interrupt() { this.active()?.interrupt(); }

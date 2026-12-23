@@ -68,7 +68,7 @@ export interface PromptInput { text: string; images: PromptImage[] }
       }
       <span class="caret">&gt;</span>
       <textarea #box rows="1" [(ngModel)]="value" [disabled]="disabled"
-        placeholder="Describe the task. Use @ to mention a file, paste a screenshot with Ctrl+V…"
+        [placeholder]="placeholder || 'Describe the task. Use @ to mention a file, paste a screenshot with Ctrl+V…'"
         (input)="onInput()" (keydown)="onKey($event)" (blur)="close()" (click)="onInput()" (paste)="onPaste($event)"></textarea>
       <button type="button" class="pic" (click)="picker.click()" [disabled]="disabled || images().length >= maxImages"
         title="Add a picture (or paste one with Ctrl+V, or drop it here)" aria-label="Add a picture"><app-icon name="image-plus" /><span class="pic-label">Image</span>@if (images().length) { <span class="pic-n">{{ images().length }}</span> }</button>
@@ -123,9 +123,13 @@ export class MentionInputComponent {
   agent = inject(AgentService);
   @ViewChild('box', { static: true }) box!: ElementRef<HTMLTextAreaElement>;
   @Input() disabled = false;
+  /** Shown in the empty box instead of the usual hint (e.g. while Claude works). */
+  @Input() placeholder = '';
   /** Asked before sending; returning false keeps the message in the box. */
   @Input() beforeSend?: () => boolean;
   @Output() submitted = new EventEmitter<PromptInput>();
+  /** The text or pictures changed (for saving the draft). */
+  @Output() changed = new EventEmitter<void>();
   /** Pictures waiting to be sent with the message. */
   images = signal<PromptImage[]>([]);
   note = signal('');
@@ -170,6 +174,7 @@ export class MentionInputComponent {
   }
 
   onInput() {
+    this.changed.emit();
     this.autosize();
     const el = this.box.nativeElement;
     const before = this.value.slice(0, el.selectionStart);
@@ -204,6 +209,7 @@ export class MentionInputComponent {
         this.submitted.emit({ text, images });
         this.setText('');
         this.images.set([]);
+        this.changed.emit();
         this.note.set('');
         setTimeout(() => this.autosize());
       }
@@ -237,8 +243,22 @@ export class MentionInputComponent {
   }
 
   removeImage(i: number) {
+    setTimeout(() => this.changed.emit());
     this.images.update((l) => l.filter((_, j) => j !== i));
     this.note.set('');
+  }
+
+  /** Puts pictures back (e.g. a queued message being edited, or a saved draft). */
+  restoreImages(imgs: PromptImage[]) { this.images.update((l) => [...l, ...imgs].slice(0, this.maxImages)); this.changed.emit(); }
+  /** What's in the box now, for keeping it as a draft. */
+  draft(): { text: string; images: PromptImage[] } { return { text: this.value, images: this.images() }; }
+  /** Replaces what's in the box with a saved draft (without taking the focus). */
+  setDraft(d: { text: string; images?: PromptImage[] } | null) {
+    this.setText(d?.text ?? '');
+    this.images.set((d?.images ?? []).slice(0, this.maxImages));
+    this.note.set('');
+    this.close();
+    setTimeout(() => this.autosize());
   }
 
   private async addImages(files: File[]) {
@@ -248,7 +268,7 @@ export class MentionInputComponent {
     for (const f of files) {
       if (this.images().length >= MAX_IMAGES) { over++; continue; }
       const img = await toPromptImage(f).catch(() => null);
-      if (img) this.images.update((l) => [...l, img]);
+      if (img) { this.images.update((l) => [...l, img]); this.changed.emit(); }
       else skipped++;
     }
     const notes = [];
@@ -279,6 +299,20 @@ export class MentionInputComponent {
   }
 
   focus() { this.box.nativeElement.focus(); }
+
+  /** Adds text at the cursor (or the end), with a space around it, and focuses the box. */
+  insert(text: string) {
+    const el = this.box.nativeElement;
+    const at = document.activeElement === el ? el.selectionStart : this.value.length;
+    const before = this.value.slice(0, at), after = this.value.slice(at);
+    const piece = (before && !/\s$/.test(before) ? ' ' : '') + text + (after.startsWith(' ') ? '' : ' ');
+    this.setText(before + piece + after);
+    this.autosize();
+    el.focus();
+    const pos = (before + piece).length;
+    el.setSelectionRange(pos, pos);
+    this.changed.emit();
+  }
 
   /** Puts text in the box (replacing what's there) and focuses it, cursor at the end, ready to edit or send. */
   prefill(text: string) {

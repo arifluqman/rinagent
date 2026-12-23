@@ -45,6 +45,8 @@ export class WorkspaceSession {
   readonly entries = signal<Entry[]>([]);
   readonly roots = signal<RootStatus[]>([]);
   readonly busy = signal(false);
+  /** Your next message, typed while Claude was working: sent as soon as Claude finishes. */
+  readonly queued = signal<{ text: string; images?: PromptImage[] } | null>(null);
   /** Before Claude's first output in a turn: noting files for Undo ('snapshot'), or starting Claude Code ('claude'). */
   readonly starting = signal<'snapshot' | 'claude' | null>(null);
   /**
@@ -147,21 +149,57 @@ export class WorkspaceSession {
     return this.deps.http.get<FileHit[]>(`/api/workspaces/${this.workspaceId}/files`, { params: { q } });
   }
 
+  /** Lost the connection: when the next try is (ms since epoch; 0 = not waiting), and how many tries so far. */
+  readonly reconnect = signal<{ at: number; tries: number } | null>(null);
+  /** Just reconnected (shown for a moment). */
+  readonly reconnected = signal(false);
+  private retryTimer?: ReturnType<typeof setTimeout>;
+
   /** Connects to the server and opens this workspace (once, when the tab is created). */
   connect() {
     const workspaceId = this.workspaceId;
     // First search builds the list; ask for it right away so the status shows up.
     this.deps.http.get(`/api/workspaces/${workspaceId}/files`, { params: { q: '' } }).subscribe({ complete: () => this.loadFileStatus() });
+    this.openSocket();
+  }
+
+  /** Try again now instead of waiting. */
+  retryNow() { if (!this.closed && !this.connected()) { clearTimeout(this.retryTimer); this.openSocket(); } }
+
+  private openSocket() {
+    const workspaceId = this.workspaceId;
+    const again = this.everConnected;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const sock = new WebSocket(`${proto}://${location.host}/ws`);
     this.sock = sock;
     sock.onopen = () => this.deps.zone.run(() => {
       this.connected.set(true);
       this.everConnected = true;
-      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.deps.theme.autoCompactTokens(), persona: this.deps.persona(), voiceLevel: this.deps.theme.voiceLevel() }));
+      this.reconnect.set(null);
+      // After a lost connection, carry on the conversation that's on screen.
+      const sessionId = again && this.sessionId() ? this.sessionId() : undefined;
+      sock.send(JSON.stringify({ type: 'open', workspaceId, autoCompactAt: this.deps.theme.autoCompactTokens(), persona: this.deps.persona(), voiceLevel: this.deps.theme.voiceLevel(), ...(sessionId ? { sessionId } : {}) }));
+      if (again) {
+        this.reconnected.set(true);
+        setTimeout(() => this.reconnected.set(false), 2500);
+        this.loadFileStatus();
+      }
     });
     sock.onclose = () => this.deps.zone.run(() => {
-      if (this.sock === sock) { this.connected.set(false); this.busy.set(false); }
+      if (this.sock !== sock) return;
+      const wasBusy = this.busy();
+      this.connected.set(false); this.busy.set(false); this.starting.set(null);
+      if (wasBusy) {
+        this.entries.update((l) => l.map((x) => (x.kind === 'text' && x.live ? { ...x, live: false } : x)));
+        this.push({ kind: 'error', text: 'Lost the connection to RinAgent while Claude was working, so that reply stopped. Once it reconnects, your next message carries on the conversation.' });
+      }
+      if (this.closed) return;
+      // Try again: after 1 s, then 2, 4, 8, and every 10 s after that.
+      const tries = (this.reconnect()?.tries ?? 0) + 1;
+      const wait = Math.min(10_000, 1000 * 2 ** Math.max(0, tries - 1));
+      this.reconnect.set({ at: Date.now() + wait, tries });
+      clearTimeout(this.retryTimer);
+      this.retryTimer = setTimeout(() => this.openSocket(), wait);
     });
     sock.onmessage = (ev) => this.deps.zone.run(() => this.onEvent(JSON.parse(ev.data)));
   }
@@ -169,10 +207,25 @@ export class WorkspaceSession {
   /** Closes the tab's connection (the server stops this workspace's Claude Code). */
   close() {
     this.closed = true;
+    clearTimeout(this.retryTimer);
     clearTimeout(this.statusTimer);
     this.sock?.close();
     this.sock = undefined;
   }
+
+  /** Holds a message until Claude finishes; a second one while waiting is added to it. */
+  queue(msg: { text: string; images?: PromptImage[] }) {
+    const q = this.queued();
+    this.queued.set(q ? { text: [q.text, msg.text].filter(Boolean).join('\n\n'), images: [...(q.images ?? []), ...(msg.images ?? [])] } : msg);
+  }
+  private sendQueued() {
+    const q = this.queued();
+    if (!q || this.busy() || !this.connected()) return;
+    this.queued.set(null);
+    this.prompt(q);
+  }
+  /** "Stop and send now": stops Claude; the queued message goes out once it has stopped. */
+  stopAndSend() { if (this.queued()) this.interrupt(); }
 
   prompt(msg: { text: string; images?: PromptImage[] }) {
     // The voice goes with every message, so a change made just before sending always applies to it.
@@ -187,7 +240,7 @@ export class WorkspaceSession {
   interrupt() { this.send({ type: 'interrupt' }); }
   /** Replace the conversation so far with a summary, so later messages send less. */
   compact() { this.send({ type: 'compact' }); }
-  newSession() { this.replayToken++; this.opening.set(null); this.entries.set([]); this.sessionId.set(''); this.title.set(''); this.customTitle.set(false); this.testsFailing = false; this.send({ type: 'new' }); }
+  newSession() { this.queued.set(null); this.replayToken++; this.opening.set(null); this.entries.set([]); this.sessionId.set(''); this.title.set(''); this.customTitle.set(false); this.testsFailing = false; this.send({ type: 'new' }); }
   resume(sessionId: string, title = '') {
     this.replayToken++;
     this.opening.set({ id: sessionId, title, since: Date.now(), done: 0, total: 0 });
@@ -271,6 +324,7 @@ export class WorkspaceSession {
         }
         this.busy.set(e.busy);
         if (!e.busy) this.starting.set(null);
+        if (!e.busy && this.queued()) setTimeout(() => this.sendQueued(), 0); // after the turn's last events
         if (!e.busy) this.entries.update((l) => l.map((x) => (x.kind === 'text' && x.live ? { ...x, live: false } : x)));
         break;
       case 'session': {

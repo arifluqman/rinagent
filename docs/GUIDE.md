@@ -147,6 +147,22 @@ While Claude works you'll see:
 - **✻ Working…**: still busy, with how long it's been going. The word changes every few seconds (*Pondering…*, *Tinkering…*), and with **Claude's voice** on it's in that member's manner (Ena: *Ugh, fine, working on it…*). Press **Esc** or click **Stop** to interrupt.
 - **Done · 12.3s**: finished. Type your next message to carry on. Claude remembers the conversation.
 
+**Type your next message while Claude works.** The box stays usable. Press **Enter** and the message waits above the box
+as **Queued: sends when Claude finishes**, then goes out by itself the moment Claude is done. **Edit** puts it back in the
+box, **×** cancels it, and **Stop and send now** stops Claude and sends it straight away. Typing more while one is queued
+adds to it.
+
+**Unsent text is kept.** What you've typed (and pasted pictures) belongs to its tab: switching tabs keeps it there, and
+it's still there after a reload, a crash or a restart.
+
+**Search the conversation:** **Ctrl + F** opens a search box at the top right. It searches the whole conversation,
+including folded steps, file contents Claude read, and earlier steps not drawn yet. **Enter** goes to the previous
+(older) match, **Shift + Enter** the next one; matches are highlighted and the conversation unfolds or scrolls to show them.
+
+**Go anywhere: Ctrl + K** (or the **⌘ Ctrl K** button at the top). Type a few letters to jump to an open tab, open
+another workspace, reopen an earlier conversation, run an action (Changes, New session, Compact, Code map, Settings,
+Focus mode, New task…) or switch theme. Type a file name to put its **@-mention** in your message.
+
 Once Claude has finished a batch of steps, they **fold into one line**, such as
 **▸ Edited 3 files, ran 2 commands, read 4 files +24 −3**, so the conversation stays easy to scroll. A failed step shows
 **· 1 failed** in red. Click the line to see every step again. Steps still running, and anything waiting for you, are never folded.
@@ -212,8 +228,13 @@ The choices come from Claude Code itself, so they match what it would offer in t
 remove it from `.claude/settings.local.json` in that repo.
 
 **From the keyboard:** press **A** to allow, **Shift + A** for the first *always allow* button, or **D** to deny
-(on a plan: **A** approves, **D** keeps planning). The keys are shown on the buttons. They don't work while a panel
-such as *Changes* is open, so a key pressed there can't answer a card by accident.
+(on a plan: **A** approves, **D** keeps planning). The keys are shown on the buttons. While you're typing in the message
+box, those letters just type, so use **Alt + Y** (allow), **Alt + Shift + Y** (always allow) or **Alt + N** (deny)
+instead. None of them work while a panel such as *Changes* is open, so a key pressed there can't answer a card by accident.
+
+**Get told when Claude needs you.** When a tab finishes, needs an approval or stops with an error while you're in another
+window (Visual Studio, say), RinAgent shows a Windows notification; clicking it opens that tab. In the browser, allow
+notifications once under **Settings → Notifications**. **Play a sound** adds a short chime. Turn either off there too.
 
 **Auto mode.** The **Auto** switch next to the message box lets Claude decide on its own whether each action is safe,
 and only ask you when it's unsure. You can flip it **while Claude is working**: switch it on after the first few approvals
@@ -645,6 +666,10 @@ tokens. These are Claude Code's estimates at API prices; on a Pro or Max plan th
 
 ## 11. Change the theme and appearance
 
+**Settings** (in the theme menu: *All settings*, or **Ctrl + K** → *Settings*) has everything in one place: notifications
+and their sound, Claude's voice and auto-compact, which editor opens files, the look (font, diffs, panels, focus mode),
+and a list of keyboard shortcuts.
+
 Click the button at the far right of the top bar (it shows the current theme, e.g. **🎼 Kanade**).
 
 At the top of the menu are these settings:
@@ -682,7 +707,9 @@ Claude works, approval and question cards glow briefly when they appear, and the
 
 | Keys | Does |
 |---|---|
-| **Enter** | Send your message |
+| **Ctrl + K** | Go to a tab, workspace, conversation, file or action |
+| **Ctrl + F** | Search this conversation (Enter: older match, Shift + Enter: newer) |
+| **Enter** | Send your message (while Claude works: queue it) |
 | **Shift + Enter** | New line in your message |
 | **@** | Mention a file |
 | **↑ / ↓**, **Enter / Tab** | Choose and insert a file from the @ list |
@@ -693,10 +720,18 @@ Claude works, approval and question cards glow briefly when they appear, and the
 | **Alt + 1** … **Alt + 9** | Switch to that workspace tab |
 | **Ctrl + Tab** / **Ctrl + Shift + Tab** | Next / previous tab (desktop app only; the browser keeps these for its own tabs) |
 | **A** / **Shift + A** / **D** | On an approval card: allow / the first *always allow* choice / deny |
+| **Alt + Y** / **Alt + Shift + Y** / **Alt + N** | The same, while typing in the message box |
 
 ---
 
 ## 13. Troubleshooting
+
+**A red bar says "Lost the connection to RinAgent".**
+The page can't reach the RinAgent server, usually because it was closed or restarted. The page tries again by itself
+(after 1 s, then 2, 4, 8 and every 10 s), and **Try now** tries straight away. Your conversation and anything you've
+typed stay on screen; once it reconnects, your next message carries on the same conversation. If a reply was running
+when the connection dropped, that reply stopped, and the conversation says so. If the bar stays, start RinAgent again
+(`start.ps1`, or reopen the desktop app).
 
 **Desktop app: Windows says "Windows protected your PC".**
 The app isn't signed with a certificate. Click **More info → Run anyway**. You only need to do this once.

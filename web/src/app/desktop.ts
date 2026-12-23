@@ -15,7 +15,7 @@ export interface DesktopApi {
     notifies?: boolean;
   }): void;
   /** A Windows notification (shown only when RinAgent isn't focused). Clicking it calls onActivate(workspaceId). */
-  notify?(n: { title: string; body: string; workspaceId?: string }): void;
+  notify?(n: { title: string; body: string; workspaceId?: string; silent?: boolean }): void;
   onActivate?(cb: (workspaceId: string) => void): void;
 }
 
