@@ -670,22 +670,19 @@ tokens. These are Claude Code's estimates at API prices; on a Pro or Max plan th
 and their sound, Claude's voice and auto-compact, which editor opens files, the look (font, diffs, panels, focus mode),
 and a list of keyboard shortcuts.
 
-Click the button at the far right of the top bar (it shows the current theme, e.g. **🎼 Kanade**).
+Click the button at the far right of the top bar (it shows the current theme, e.g. **🎼 Kanade**). The menu is short:
 
-At the top of the menu are these settings:
-
-| Setting | Choices |
-|---|---|
-| **Text font** | **Regular** (default): an easy-to-read font for text, with code, file paths and branch names in monospace. **Monospace**: everything in a code font, like a terminal. |
-| **Claude's voice** | **Off** (default), or **Like Kanade / Mafuyu / Ena / Mizuki**: just for fun, Claude chats in the manner of your theme's member (Kanade gentle and quietly determined, Mafuyu flat and deadpan, Ena dramatic and opinionated, Mizuki cheerful and teasing), and its replies get the member's emoji. Only the tone of chat changes: code, files, commit messages, plans and warnings stay normal. It follows the theme (each workspace's own theme, if it has one), and a change applies from your next message in the same conversation. Each theme card in the menu describes its voice, with a sample line. |
-| **Strength** (with a voice on) | **Light**: one short in-character line per reply, and the working phrases, reactions and notifications stay plain. **Normal** (default): noticeable throughout, with those extras on. **Strong**: fully in character from the first line to the last. The menu shows what each level adds: the voice instructions (about 420–590 tokens per message, cached, so they cost about a tenth after the first message) and a rough estimate of how much longer replies get (Light ~10–20 tokens, Normal ~30–60, Strong ~80–150). |
-| **Open files in** | What **Open** buttons and diff line numbers use: **Ask each time** (default; can remember per repo), or always VS Code, Visual Studio, WebStorm, Cursor, Windsurf or VS Code Insiders, or **Off**. Remembered per-repo choices show underneath, with **Forget**. |
-| **Auto-compact** | When to compact the conversation automatically: at **100k**, **200k** (default) or **400k** tokens, or **Off** (Claude Code's own, near full). See [the context meter](#context-meter-why-long-conversations-cost-more). |
-| **Diffs** | **One column** (default): removed and added lines one under the other. **Side by side**: before on the left, after on the right. |
-
-Below them, pick one of the four Nightcord at 25:00 themes. With a workspace open, **Theme for** chooses whether your pick is
-for **All workspaces** (every one without a theme of its own) or **Only this workspace**. Each option shows a small code sample in its own colours,
-so you can compare them first.
+- At the top: **Claude's voice** (**Off**, or **Like Kanade** and so on: just for fun, Claude chats in the manner of
+  your theme's character; only the tone of chat changes, never code, files, commit messages, plans or warnings), its
+  **Strength** when it's on (**Light**: one in-character line per reply and plain extras; **Normal**: noticeable
+  throughout; **Strong**: fully in character; hover a level to see what it adds per message), and, with a workspace
+  open, **Theme for**: **All workspaces** or **Only this one**.
+- **Nightcord at 25:00**: the four members as a 2×2 grid, each with a strip of its colours (background, accent and
+  your two repo colours). Then **Your characters** (see below).
+- Underneath, the details of the character under your pointer (or the one in use): its look, its voice with a sample
+  line, and a little code sample in its colours.
+- **All settings** at the bottom opens Settings, where the text font, which editor opens files, auto-compact and the
+  diff layout now live.
 
 | Theme | Feel |
 |---|---|

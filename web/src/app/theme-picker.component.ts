@@ -19,23 +19,15 @@ import type { VoiceLevel } from './theme.service';
       <span class="emoji">{{ theme.current().emoji }}</span>{{ theme.current().name }}
     </button>
     @if (open()) {
-      <div class="menu">
+      <div class="menu" (mouseleave)="hover.set(null)">
         <div class="settings">
-          <button class="all" (click)="open.set(false); settings.emit()">All settings (notifications, keyboard…)</button>
-          <div class="setting">
-            <span>Text font</span>
-            <div class="seg" role="radiogroup" aria-label="Text font">
-              <button role="radio" [attr.aria-checked]="theme.font() === 'sans'" [class.on]="theme.font() === 'sans'" (click)="theme.setFont('sans')">Regular</button>
-              <button role="radio" class="mono" [attr.aria-checked]="theme.font() === 'mono'" [class.on]="theme.font() === 'mono'" (click)="theme.setFont('mono')">Monospace</button>
-            </div>
-          </div>
           <div class="setting">
             <span>Claude's voice</span>
             <div class="seg" role="radiogroup" aria-label="Claude's voice">
               <button role="radio" [attr.aria-checked]="theme.voice() === 'normal'" [class.on]="theme.voice() === 'normal'" (click)="theme.voice.set('normal')"
-                title="Claude talks as usual">Off</button>
+                tip="Claude talks as usual">Off</button>
               <button role="radio" [attr.aria-checked]="theme.voice() === 'theme'" [class.on]="theme.voice() === 'theme'" (click)="theme.voice.set('theme')"
-                title="Just for fun: Claude chats in the manner of your theme's member. Code, files and warnings stay normal. Starts with your next message.">
+                tip="Just for fun: Claude chats in the manner of your theme's character. Code, files and warnings stay normal. Starts with your next message.">
                 Like {{ theme.current().name }} {{ theme.current().emoji }}</button>
             </div>
           </div>
@@ -45,96 +37,72 @@ import type { VoiceLevel } from './theme.service';
               <div class="seg" role="radiogroup" aria-label="How strong Claude's voice is">
                 @for (l of levels; track l.id) {
                   <button role="radio" [attr.aria-checked]="theme.voiceLevel() === l.id" [class.on]="theme.voiceLevel() === l.id"
-                    (click)="theme.voiceLevel.set(l.id)" [title]="l.about + ' ' + costText(l.id)">{{ l.name }}</button>
+                    (click)="theme.voiceLevel.set(l.id)" [tip]="l.about + ' ' + costText(l.id)">{{ l.name }}</button>
                 }
               </div>
             </div>
-            <p class="cost-hint" role="status">{{ levelAbout() }} <span>{{ costText(theme.voiceLevel()) }}</span></p>
           }
-          <div class="setting">
-            <span>Open files in</span>
-            <select class="ed" aria-label="Editor that Open buttons use" [value]="theme.editor()"
-              (change)="theme.editor.set($any($event.target).value)"
-              title="Open buttons and diff line numbers open the file in this editor. Ask each time shows a choice (and can remember it per repo).">
-              <option value="ask" [selected]="theme.editor() === 'ask'">Ask each time</option>
-              @for (ed of editors; track ed.id) { <option [value]="ed.id" [selected]="ed.id === theme.editor()">{{ ed.name }}</option> }
-              <option value="off" [selected]="theme.editor() === 'off'">Off</option>
-            </select>
-          </div>
-          @if (theme.editor() === 'ask' && repoChoices().length) {
-            <div class="setting sub">
-              <span class="muted">{{ repoChoices().join(', ') }}</span>
-              <button class="forget" (click)="theme.repoEditors.set({})" title="Ask again for every repo">Forget</button>
+          @if (agent.active()) {
+            <div class="setting">
+              <span>Theme for</span>
+              <div class="seg" role="radiogroup" aria-label="Which workspaces this theme is for">
+                <button role="radio" [attr.aria-checked]="!own()" [class.on]="!own()" (click)="setScope(false)"
+                  tip="Every workspace without a theme of its own">All workspaces</button>
+                <button role="radio" [attr.aria-checked]="own()" [class.on]="own()" (click)="setScope(true)"
+                  tip="Only the workspace you're in: its tab keeps this look">Only this one</button>
+              </div>
             </div>
           }
-          <div class="setting">
-            <span>Auto-compact</span>
-            <select class="ed" aria-label="When to compact the conversation automatically" [value]="theme.autoCompact()"
-              (change)="theme.autoCompact.set($any($event.target).value)"
-              title="Long conversations make every message cost more. After a reply that takes it past this size, RinAgent has Claude summarise it and continue from the summary.">
-              @for (c of compactChoices; track c.v) { <option [value]="c.v" [selected]="c.v === theme.autoCompact()">{{ c.label }}</option> }
-            </select>
-          </div>
-          <div class="setting">
-            <span>Diffs</span>
-            <div class="seg" role="radiogroup" aria-label="Diff layout">
-              <button role="radio" [attr.aria-checked]="theme.diffMode() === 'unified'" [class.on]="theme.diffMode() === 'unified'" (click)="theme.diffMode.set('unified')">One column</button>
-              <button role="radio" [attr.aria-checked]="theme.diffMode() === 'split'" [class.on]="theme.diffMode() === 'split'" (click)="theme.diffMode.set('split')">Side by side</button>
-            </div>
-          </div>
         </div>
-        @if (agent.active()) {
-          <div class="setting scope">
-            <span>Theme for</span>
-            <div class="seg" role="radiogroup" aria-label="Which workspaces this theme is for">
-              <button role="radio" [attr.aria-checked]="!own()" [class.on]="!own()" (click)="setScope(false)"
-                title="Every workspace without a theme of its own">All workspaces</button>
-              <button role="radio" [attr.aria-checked]="own()" [class.on]="own()" (click)="setScope(true)"
-                title="Only the workspace you're in: its tab keeps this look">Only this workspace</button>
-            </div>
-          </div>
-        }
+
         <div role="listbox" aria-label="Theme" class="list">
-        <div class="sec">Nightcord at 25:00</div>
-        @for (t of theme.themes; track t.id) { <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" /> }
-        <div class="sec">Your characters</div>
-        @for (t of mine(); track t.id) {
-          <div class="mine">
-            <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" />
-            <div class="acts">
+          <div class="sec">Nightcord at 25:00</div>
+          <div class="grid">
+            @for (t of theme.themes; track t.id) { <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" /> }
+          </div>
+          <div class="sec">Your characters</div>
+          @for (t of mine(); track t.id) {
+            <div class="mine">
+              <ng-container *ngTemplateOutlet="opt; context: { $implicit: t }" />
               <button class="ic" (click)="open.set(false); editCharacter.emit(t.id)" [attr.aria-label]="'Edit ' + t.name" tip="Edit (or ask Claude to change it)"><app-icon name="pencil" /></button>
               <button class="ic" (click)="remove(t)" [attr.aria-label]="'Delete ' + t.name" tip="Delete this character"><app-icon name="trash-2" /></button>
             </div>
+          } @empty {
+            <p class="none">Describe any character, from a game, a show, a book or your own, and Claude writes their colours and voice.</p>
+          }
+          <div class="mine-acts">
+            <button (click)="open.set(false); editCharacter.emit(null)"><app-icon name="plus" /> New character…</button>
+            <button (click)="file.click()" tip="Add a character from a file someone exported"><app-icon name="file" /> Import…</button>
+            <input #file type="file" accept=".json,application/json" hidden (change)="importFile(file)" />
           </div>
-        } @empty {
-          <p class="none">Describe any character, from a game, a show, a book or your own, and Claude writes their colours and voice.</p>
+          @if (importError()) { <p class="err" role="alert">{{ importError() }}</p> }
+        </div>
+
+        <!-- details for the character under the pointer (or the one in use) -->
+        @if (shown(); as d) {
+          <div class="detail" [style.--c-accent]="d.colors.accent" aria-live="polite">
+            <div class="d-head"><span class="big">{{ d.emoji }}</span><b>{{ d.name }}</b>
+              @if (d.id === theme.effective()) { <span class="in-use">in use</span> }</div>
+            <div class="tag">{{ d.tagline }}</div>
+            <div class="voice" [class.live]="d.id === theme.effective() && theme.voice() === 'theme'">
+              <span class="vlabel">🗨 Voice</span> {{ d.voice.traits }}
+              <span class="vsample">“{{ d.voice.sample }}”</span>
+            </div>
+            <pre class="sample" [style.background]="d.colors.bg" [style.color]="d.colors.text" [style.border-color]="d.colors.border"><span [style.color]="d.colors.syntax.keyword">const</span> song<span>: </span><span [style.color]="d.colors.syntax.type">Song</span> = <span [style.color]="d.colors.syntax.function">compose</span>(<span [style.color]="d.colors.syntax.string">"Untitled"</span>, <span [style.color]="d.colors.syntax.number">25</span>);
+<span [style.color]="d.colors.green">+ added</span>  <span [style.color]="d.colors.red">− removed</span>  <span [style.color]="d.colors.syntax.comment" class="i">// 25:00</span></pre>
+          </div>
         }
-        <div class="mine-acts">
-          <button (click)="open.set(false); editCharacter.emit(null)"><app-icon name="plus" /> New character…</button>
-          <button (click)="file.click()" tip="Add a character from a file someone exported"><app-icon name="file" /> Import…</button>
-          <input #file type="file" accept=".json,application/json" hidden (change)="importFile(file)" />
-        </div>
-        @if (importError()) { <p class="err" role="alert">{{ importError() }}</p> }
-        </div>
+        <button class="all" (click)="open.set(false); settings.emit()"><app-icon name="settings" /> All settings: font, editor, auto-compact, diffs, notifications…</button>
+
         <ng-template #opt let-t>
           <button role="option" class="opt" [attr.aria-selected]="t.id === theme.effective()" [class.on]="t.id === theme.effective()"
-            [style.--c-accent]="t.colors.accent" (click)="choose(t)">
-            <div class="row">
-              <span class="big">{{ t.emoji }}</span>
-              <span class="name">{{ t.name }}</span>
-              <span class="dot" [style.background]="t.imageColor" [title]="'Image colour ' + t.imageColor"></span>
-              @if (t.id === theme.effective()) { <span class="check">✓</span> }
-            </div>
-            <div class="tag">{{ t.tagline }}</div>
-            <div class="voice" [class.live]="t.id === theme.effective() && theme.voice() === 'theme'"
-              [title]="theme.voice() === 'theme' ? 'Claude talks like this now' : 'Turn on Claude\u2019s voice above to have Claude talk like this'">
-              <span class="vlabel">🗨 Voice</span> {{ t.voice.traits }}
-              <span class="vsample">“{{ t.voice.sample }}”</span>
-            </div>
-            <!-- a tiny code sample drawn in this theme's own colours -->
-            <pre class="sample" [style.background]="t.colors.bg" [style.color]="t.colors.text" [style.border-color]="t.colors.border"><span [style.color]="t.colors.syntax.comment" class="i">// 25:00, Nightcord</span>
-<span [style.color]="t.colors.syntax.keyword">const</span> song<span>: </span><span [style.color]="t.colors.syntax.type">Song</span> = <span [style.color]="t.colors.syntax.function">compose</span>(<span [style.color]="t.colors.syntax.string">"Untitled"</span>, <span [style.color]="t.colors.syntax.number">25</span>);
-<span [style.color]="t.colors.green">+ added</span>  <span [style.color]="t.colors.red">− removed</span></pre>
+            [style.--c-accent]="t.colors.accent" (click)="choose(t)" (mouseenter)="hover.set(t.id)" (focus)="hover.set(t.id)">
+            <span class="big">{{ t.emoji }}</span>
+            <span class="name">{{ t.name }}</span>
+            <span class="dots" aria-hidden="true">
+              <i [style.background]="t.colors.bg" [style.border-color]="t.colors.border"></i><i [style.background]="t.colors.accent"></i><i [style.background]="t.colors.fe"></i><i [style.background]="t.colors.be"></i>
+            </span>
+            @if (t.id === theme.effective()) { <span class="check" aria-label="in use">✓</span> }
           </button>
         </ng-template>
       </div>
@@ -143,10 +111,6 @@ import type { VoiceLevel } from './theme.service';
   styles: [`
     :host { position: relative; }
     .sec { font-size: 11.5px; color: var(--muted); padding: 8px 6px 2px; }
-    .mine { position: relative; }
-    .mine .acts { position: absolute; top: 8px; right: 34px; display: flex; gap: 2px; }
-    .mine .ic { border: none; background: var(--panel); padding: 3px 4px; border-radius: 5px; color: var(--muted); }
-    .mine .ic:hover { color: var(--text); background: var(--panel-2); }
     .mine-acts { display: flex; gap: 6px; padding: 4px 4px 6px; }
     .mine-acts button { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
     .none { font-size: 12px; color: var(--muted); margin: 2px 6px 6px; line-height: 1.45; }
@@ -155,35 +119,39 @@ import type { VoiceLevel } from './theme.service';
     .emoji { font-size: 15px; line-height: 1; }
     .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 380px; padding: 6px; display: flex; flex-direction: column; gap: 6px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px #000a; }
-    .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); }
+    .settings { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; border-bottom: 1px solid var(--border); }
     .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
-    .all { align-self: flex-end; border: none; background: none; padding: 0 0 4px; font-size: 12px; color: var(--accent); text-decoration: underline; cursor: pointer; }
-    .setting.scope { padding: 8px 2px 2px; border-top: 1px solid var(--border); margin-top: 4px; }
-    .ed { font-size: 12.5px; padding: 3px 6px; }
-    .cost-hint { margin: -2px 0 8px; font-size: 11.5px; line-height: 1.45; color: var(--muted); white-space: normal; }
-    .cost-hint span { display: block; margin-top: 2px; opacity: .9; }
-    .setting.sub { font-size: 12px; margin-top: -4px; }
-    .setting.sub .muted { flex: 1; white-space: normal; }
-    .forget { font-size: 11.5px; padding: 1px 8px; }
     .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
     .seg button { border: none; border-radius: 0; padding: 3px 10px; font-size: 12.5px; background: transparent; color: var(--muted); }
     .seg button + button { border-left: 1px solid var(--border); }
     .seg button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--heading); }
-    .list { display: flex; flex-direction: column; gap: 6px; max-height: min(70vh, 640px); overflow: auto; }
-    .opt { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 8px 10px; border-radius: 8px; background: transparent; border: 1px solid transparent; }
-    .opt:hover { border-color: var(--border); background: var(--panel-2); }
+    .list { display: flex; flex-direction: column; gap: 3px; max-height: min(42vh, 380px); overflow: auto; padding: 0 2px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+    .opt { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 8px; border-radius: 7px; background: transparent;
+      border: 1px solid transparent; min-width: 0; width: 100%; }
+    .opt:hover, .opt:focus-visible { border-color: var(--border); background: var(--panel-2); }
     .opt.on { border-color: var(--c-accent); }
-    .row { display: flex; gap: 8px; align-items: center; }
-    .big { font-size: 18px; line-height: 1; }
-    .name { color: var(--heading); font-weight: 600; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; margin-left: 2px; }
-    .check { margin-left: auto; color: var(--c-accent); }
+    .big { font-size: 16px; line-height: 1; }
+    .name { color: var(--heading); font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .dots { display: inline-flex; gap: 2px; margin-left: auto; flex: none; }
+    .dots i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid transparent; }
+    .check { color: var(--c-accent); font-size: 12px; flex: none; }
+    .mine { display: flex; align-items: center; gap: 2px; }
+    .mine .opt { flex: 1; }
+    .mine .ic { border: none; background: none; padding: 3px 4px; border-radius: 5px; color: var(--muted); flex: none; }
+    .mine .ic:hover { color: var(--text); background: var(--panel-2); }
+    .detail { border-top: 1px solid var(--border); padding: 8px 8px 2px; display: flex; flex-direction: column; gap: 5px; }
+    .d-head { display: flex; align-items: center; gap: 7px; color: var(--heading); }
+    .in-use { font-size: 11px; color: var(--c-accent); border: 1px solid var(--c-accent); border-radius: 8px; padding: 0 6px; }
     .tag { color: var(--muted); font-size: 12px; white-space: normal; }
-    .voice { margin-top: 6px; font-size: 12px; color: var(--muted); white-space: normal; line-height: 1.45; }
+    .voice { font-size: 12px; color: var(--muted); white-space: normal; line-height: 1.45; }
     .voice .vlabel { color: var(--text); font-weight: 600; margin-right: 2px; }
     .voice .vsample { display: block; margin-top: 2px; font-style: italic; color: var(--c-accent, var(--accent)); opacity: .9; }
     .voice.live .vlabel::after { content: ' · on'; color: var(--c-accent, var(--accent)); }
-    .sample { margin: 0; padding: 6px 8px; border: 1px solid; border-radius: 6px; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: hidden; }
+    .sample { margin: 0; padding: 5px 8px; border: 1px solid; border-radius: 6px; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: hidden; }
+    .all { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; padding: 6px 8px 4px; font-size: 12px; color: var(--accent);
+      cursor: pointer; text-align: left; border-top: 1px solid var(--border); }
+    .all:hover { text-decoration: underline; }
     .i { font-style: italic; }
   `],
   host: {
@@ -197,6 +165,9 @@ export class ThemePickerComponent {
   /** Edit one of your characters (its id), or make a new one (null). */
   @Output() editCharacter = new EventEmitter<string | null>();
   mine = computed(() => this.theme.all().filter((t) => t.custom));
+  /** The character under the pointer; the details show it (or the one in use). */
+  hover = signal<string | null>(null);
+  shown = computed(() => this.theme.byId(this.hover()) ?? this.theme.current());
   importError = signal('');
   async remove(t: Theme) {
     if (!confirm(`Delete ${t.emoji} ${t.name}? Workspaces using it go back to the theme menu's choice.`)) return;
