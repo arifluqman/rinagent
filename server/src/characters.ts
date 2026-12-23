@@ -3,6 +3,7 @@
 // readable contrast) before it's saved or used, whether it came from Claude, an import or a hand edit.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { isAuthError } from "./commits.js";
 
 export const BUILTIN_IDS = ["kanade", "mafuyu", "ena", "mizuki"] as const;
 export const MOTIFS = ["notes", "flowers", "paint", "sparkles", "stars", "hearts", "leaves", "waves", "none"] as const;
@@ -207,14 +208,26 @@ Reply with ONLY this JSON (no other text):
 ${SHAPE}`,
   ].filter(Boolean);
   let text = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    text = "";
+  let model: string | undefined = "sonnet"; // the cheaper model first; your usual one if your setup doesn't offer it
+  const ask = async (prompt: string) => {
+    let out = "";
     for await (const m of query({
-      prompt: attempt ? `${parts.join("\n\n")}\n\nYour last reply wasn't valid JSON in that shape. Reply with only the JSON.` : parts.join("\n\n"),
-      options: { model: "sonnet", tools: [], maxTurns: 1, persistSession: false, settingSources: [], ...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}) },
+      prompt,
+      // Your user settings only: they carry your sign-in and API endpoint (env, apiKeyHelper). No project files or CLAUDE.md.
+      options: { ...(model ? { model } : {}), tools: [], maxTurns: 1, persistSession: false, settingSources: ["user"], ...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}) },
     })) {
-      if (m.type === "assistant") for (const b of m.message.content) if (b.type === "text") text += b.text;
+      if (m.type === "assistant") for (const b of m.message.content) if (b.type === "text") out += b.text;
       if (m.type === "result" && m.is_error) throw new Error(m.subtype === "success" ? String(m.result) : `Claude couldn't write it (${m.subtype}).`);
+    }
+    return out;
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = attempt ? `${parts.join("\n\n")}\n\nYour last reply wasn't valid JSON in that shape. Reply with only the JSON.` : parts.join("\n\n");
+    try { text = await ask(prompt); }
+    catch (err) {
+      if (isAuthError(err) || !model) throw err;
+      model = undefined; // not offered here: try your usual model
+      text = await ask(prompt);
     }
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
     try {

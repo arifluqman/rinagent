@@ -181,6 +181,8 @@ async function gitDir(repo: string) {
 // ---------- Draft with Claude ----------
 
 const DRAFT_MODEL = "haiku";
+/** A sign-in problem (retrying with another model won't help, so it's reported as it is). */
+export const isAuthError = (err: unknown) => /auth|401|403|api key|credential|log ?in|not logged/i.test(String(err instanceof Error ? err.message : err));
 const MAX_DIFF_CHARS = 24_000; // ~6k tokens
 
 /** The prompt for a commit message (also used for the cost estimate). */
@@ -218,24 +220,33 @@ export async function draftPrompt(ws: Workspace, pick: Record<string, string[]>)
 export async function draftMessage(ws: Workspace, pick: Record<string, string[]>, claudeExecutable?: string): Promise<{ message: string; costUsd?: number }> {
   const prompt = await draftPrompt(ws, pick);
   const primary = ws.roots.find((r) => r.alias === ws.primary) ?? ws.roots[0];
-  const q = query({
-    prompt,
-    options: {
-      cwd: primary.path,
-      model: DRAFT_MODEL,
-      tools: [], // nothing to run: the diff is in the prompt
-      maxTurns: 1,
-      persistSession: false, // not a conversation: keep it out of History
-      settingSources: [], // no CLAUDE.md, hooks or project settings
-      systemPrompt: "You write clear, conventional git commit messages.",
-      ...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}),
-    },
-  });
-  let message = "", costUsd: number | undefined;
-  for await (const m of q as AsyncIterable<any>) {
-    if (m.type === "assistant") for (const b of m.message?.content ?? []) if (b.type === "text") message += b.text;
-    if (m.type === "result") { costUsd = m.total_cost_usd; if (m.is_error && !message) throw new Error(String(m.result ?? "Claude couldn't write a message")); }
-  }
+  const run = async (model?: string) => {
+    const q = query({
+      prompt,
+      options: {
+        cwd: primary.path,
+        ...(model ? { model } : {}),
+        tools: [], // nothing to run: the diff is in the prompt
+        maxTurns: 1,
+        persistSession: false, // not a conversation: keep it out of History
+        // Your user settings only: they carry your sign-in and API endpoint (env, apiKeyHelper). No project CLAUDE.md or hooks.
+        settingSources: ["user"],
+        systemPrompt: "You write clear, conventional git commit messages.",
+        ...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}),
+      },
+    });
+    let text = "", cost: number | undefined;
+    for await (const m of q as AsyncIterable<any>) {
+      if (m.type === "assistant") for (const b of m.message?.content ?? []) if (b.type === "text") text += b.text;
+      if (m.type === "result") { cost = m.total_cost_usd; if (m.is_error && !text) throw new Error(String(m.result ?? "Claude couldn't write a message")); }
+    }
+    return { text, cost };
+  };
+  // The cheap model first; if your setup doesn't offer it (a router or proxy), your usual model.
+  let r: { text: string; cost?: number };
+  try { r = await run(DRAFT_MODEL); } catch (err) { if (isAuthError(err)) throw err; r = await run(); }
+  let message = r.text;
+  const costUsd = r.cost;
   message = message.trim().replace(/^```\w*\n?|```$/g, "").trim();
   if (!message) throw new Error("Claude didn't return a message. Try again.");
   return { message, costUsd };

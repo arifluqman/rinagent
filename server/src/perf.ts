@@ -146,10 +146,17 @@ export async function compareWithConsole(cwd: string, sdkBinary: string | undefi
   const model = "haiku"; // cheap: this measures start-up and plumbing, not the model
   const prompt = "Reply with only the word OK.";
   const consoleBin = (await onPath("claude")) ?? sdkBinary ?? "claude";
-  const con = await runConsole(consoleBin, cwd, prompt, model);
-  const sdk = await runSdk(cwd, prompt, model, sdkBinary);
+  // Haiku keeps it cheap; if your setup doesn't offer it (a router or proxy), both run with your usual model instead.
+  let con = await runConsole(consoleBin, cwd, prompt, model);
+  let sdk = await runSdk(cwd, prompt, model, sdkBinary);
+  let used = model;
+  if ((con.timing.error || sdk.timing.error) && !/auth|401|403|api key|credential|log ?in/i.test(`${con.timing.error} ${sdk.timing.error}`)) {
+    used = "your usual model";
+    con = await runConsole(consoleBin, cwd, prompt);
+    sdk = await runSdk(cwd, prompt, undefined, sdkBinary);
+  }
   const r: CompareResult = {
-    at: new Date().toISOString(), model,
+    at: new Date().toISOString(), model: used,
     console: { ...con.timing, binary: consoleBin === sdkBinary ? "RinAgent's copy of Claude Code, as a console" : consoleBin, version: con.version },
     rinagent: { ...sdk.timing, binary: sdkBinary ?? "the SDK's own copy of Claude Code", version: sdk.version, snapshotMs },
   };
@@ -158,11 +165,11 @@ export async function compareWithConsole(cwd: string, sdkBinary: string | undefi
   return r;
 }
 
-function runConsole(bin: string, cwd: string, prompt: string, model: string): Promise<{ timing: RunTiming; version?: string }> {
+function runConsole(bin: string, cwd: string, prompt: string, model?: string): Promise<{ timing: RunTiming; version?: string }> {
   return new Promise((resolve) => {
     const t0 = Date.now(), timing: RunTiming = {};
     let version: string | undefined, buf = "";
-    const child = spawn(bin, ["-p", prompt, "--output-format", "stream-json", "--verbose", "--model", model, "--max-turns", "1"],
+    const child = spawn(bin, ["-p", prompt, "--output-format", "stream-json", "--verbose", ...(model ? ["--model", model] : []), "--max-turns", "1"],
       { cwd, windowsHide: true, shell: process.platform === "win32" && !/\.exe$/i.test(bin) }); // claude.cmd on Windows needs a shell
     const timer = setTimeout(() => { child.kill(); timing.error = "Timed out after 120 s"; }, 120_000);
     child.stdout.on("data", (d: Buffer) => {
@@ -183,13 +190,13 @@ function runConsole(bin: string, cwd: string, prompt: string, model: string): Pr
   });
 }
 
-async function runSdk(cwd: string, prompt: string, model: string, bin?: string): Promise<{ timing: RunTiming; version?: string }> {
+async function runSdk(cwd: string, prompt: string, model?: string, bin?: string): Promise<{ timing: RunTiming; version?: string }> {
   const t0 = Date.now(), timing: RunTiming = {};
   let version: string | undefined;
   try {
     for await (const m of query({
       prompt,
-      options: { cwd, model, maxTurns: 1, persistSession: false, settingSources: ["user", "project", "local"], ...(bin ? { pathToClaudeCodeExecutable: bin } : {}) },
+      options: { cwd, ...(model ? { model } : {}), maxTurns: 1, persistSession: false, settingSources: ["user", "project", "local"], ...(bin ? { pathToClaudeCodeExecutable: bin } : {}) },
     })) {
       if (m.type === "system" && m.subtype === "init") { timing.ready ??= Date.now() - t0; version = (m as { claude_code_version?: string }).claude_code_version; }
       else if (m.type === "assistant") timing.firstOutput ??= Date.now() - t0;

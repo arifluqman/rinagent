@@ -709,7 +709,8 @@ in: they're always there and can't be changed or deleted. Your characters you ca
 2. Say **who it is**: a character from a game, show or book ("Hatsune Miku, Vocaloid"), or your own ("a sleepy cat who
    loves tidy code"). Optionally add notes ("green accents", "keep the voice light") and **Start from** a Nightcord
    member's colours.
-3. **Ask Claude to write it.** In about 20–40 seconds (a few cents, on Sonnet, with no access to your files) Claude writes
+3. **Ask Claude to write it.** In about 20–40 seconds (a few cents, on Sonnet, or your usual model if your setup doesn't
+   offer Sonnet; with no access to your files; it signs in the same way your conversations do) Claude writes
    the whole set: colours (page, panels, text, accent, success / warning / error, your two repo colours, code colours),
    the voice (how they talk, example lines), and the little touches (greeting, working phrases, footer word, reactions,
    notification titles, the 25:00 line, how their review sounds, a background pattern).
