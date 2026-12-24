@@ -83,7 +83,7 @@ npm install
 npm run dist
 ```
 
-Then run `D:\RinAgent\desktop\release\RinAgent-Setup-1.0.0.exe`. Windows may say it's from an **unknown publisher**,
+Then run `D:\RinAgent\desktop\release\RinAgent-Setup-1.1.0.exe`. Windows may say it's from an **unknown publisher**,
 because the app isn't signed. Click **More info → Run anyway**.
 
 The first time it opens, it asks whether to **bring in your existing workspaces**. Choose `D:\RinAgent\workspaces.json` to keep

@@ -178,7 +178,7 @@ on a free local port and opens a window on it, so no PowerShell window, `start.p
 cd D:\RinAgent\desktop
 npm install              # first time (downloads Electron)
 npm start                # try it without installing
-npm run dist             # build the installer: desktop\release\RinAgent-Setup-1.0.0.exe
+npm run dist             # build the installer: desktop\release\RinAgent-Setup-1.1.0.exe
 ```
 
 Build the installer on Windows. Building it on Linux needs Wine.
